@@ -228,6 +228,10 @@ A rule written in the portrait does not act. The agent read it hours ago, and a 
 
 The rules for the check live in a private file, `~/.claude/essence/checks.json`. Start from `examples/checks-example.json`. The full idea, and which rules deserve a hook, is in [docs/superego.md](docs/superego.md).
 
+## Re-reading the action rules
+
+A rule read at session start fades. Hours later, the context holds hundreds of thousands of tokens of newer work, and the agent acts by what is near. The optional re-read hook (`hooks/essence-reread.py`) prints one landscape, the person's action rules, at session start, after a compaction, and the first time the context window passes 33 and 66 percent full. Each mark fires once per compaction. It is off until you turn it on with `./install.sh --landscape-reread on`, and `--landscape-reread off` removes it. It fails open and prints nothing when the file is missing. [docs/reread.md](docs/reread.md) has how it measures the window, the settings and the hook entries.
+
 ## Rules that ride on a brush
 
 Some rules belong to an ability, not to an area of work. "Read the platform's current docs before you touch it, they change fast" is true of every job that uses that platform's login. Written into each landscape, it is copied many times and forgotten in the next new one. So the rule lives on the brush: a short "Before you use this brush" part at the top of each brush for that platform. It says what to check, to say what was checked, and to put the rule in the brief of any background agent that will use the brush.
@@ -364,6 +368,15 @@ You need Linux, bash, Python 3, `jq`, `shasum`, `sha256sum`, GNU `stat`, and the
 
    Decide what it may hold and set `ESSENCE_SKETCHBOOK_SCOPE` (`work` or `all`) in the `env` block. Then add the daily timer from [docs/sketchbook.md](docs/sketchbook.md). The installer does the copy and the first month; `--sketchbook-scope work|all` sets the scope.
 
+10. Optional: the re-read hook. Write the action-rules landscape, then copy the hook and add the two entries from `examples/settings-hooks-reread.json`:
+
+    ```bash
+    cp hooks/essence-reread.py ~/.claude/scripts/
+    chmod 700 ~/.claude/scripts/essence-reread.py
+    ```
+
+    The installer does both with `--landscape-reread on`. [docs/reread.md](docs/reread.md) has the entries and the undo.
+
 To try a synthesis without touching the real files, run it on a copy:
 
 ```bash
@@ -389,6 +402,10 @@ This calls the real `claude` command on a temporary copy of the essence folder a
 | `ESSENCE_BRUSH_RULES` | `$ESSENCE_DIR/brush-rules.json` | brush rules (the rules file) |
 | `ESSENCE_PORTRAIT_MAX` | `160000` | synthesis (hard cap in bytes: a run that grows the portrait past it is rolled back), session start (warns at 90 percent of it) |
 | `ESSENCE_LANDSCAPE_MAX` | `60000` | synthesis (hard cap in bytes for one landscape: an edit past it is undone) |
+| `ESSENCE_REREAD_FILE` | `$ESSENCE_DIR/landscapes/action-rules.md` | re-read (the landscape it prints) |
+| `ESSENCE_REREAD_MARKS` | `33,66` | re-read (the marks, in percent of the context window) |
+| `ESSENCE_REREAD_WINDOW` | unset (guessed from the transcript) | re-read (the context window in tokens) |
+| `ESSENCE_REREAD_MAX_CHARS` | `9500` | re-read (the most it prints inline; past it, it tells the agent to read the file) |
 | `STUDIO_CONFIG` | `~/.config/studio/config.json` | studio (the one config file; `--config` wins over it) |
 | `STUDIO_DIR` | the config's `studio_dir` | studio (overrides the studio folder, for tests and dry runs) |
 
@@ -405,6 +422,8 @@ python3 -m unittest discover -s tests -v
 They cover the reducer on a tiny transcript, the nudge decision, and the synthesis wrapper: a good edit is kept, a run that removes a heading is rolled back, a run that changes section 1 is rolled back, and a run with too little new conversation is skipped.
 
 The studio tests use a fake `claude` that speaks the same stream format, fake senses and temporary folders. They cover the config, the answer parser, the limits, the kill switch, the journal rules, the schedule, the senses and the command line. `tests/test_studio_public.py` checks that the studio files hold nothing personal.
+
+`tests/test_reread.py` covers the re-read hook: session start, after a compaction, each mark once, several marks at once, the window guess, a missing, empty, binary or huge file, bad input, the settings and the installer option.
 
 `tests/test_sketchbook.py` covers the rotation in temporary folders (a month change, the carried blocks, the scope, a second run, the compatibility link, old months untouched, a dry run, the lock, late lines, the size mark), `note`, the hook lines and the installer.
 

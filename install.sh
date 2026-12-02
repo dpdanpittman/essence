@@ -3,7 +3,7 @@
 # Essence installer: the mechanical part of docs/setup.md.
 # =============================================================================
 # Run it from the repository folder:
-#     ./install.sh [--dry-run] [--tz ZONE] [--person NAME] [--agent NAME] [--sketchbook-scope work|all]
+#     ./install.sh [--dry-run] [--tz ZONE] [--person NAME] [--agent NAME] [--sketchbook-scope work|all] [--landscape-reread on|off]
 #     ./install.sh --uninstall [--dry-run]
 #
 # Install does five things, and is safe to run again (for example after a git pull):
@@ -24,6 +24,10 @@
 # --sketchbook-scope work|all
 #                sets ESSENCE_SKETCHBOOK_SCOPE: what the sketchbook may hold besides work. Without it the
 #                setting is left as it is (unset means work only). Never a secret either way.
+# --landscape-reread on|off
+#                the optional re-read hook (docs/reread.md): on adds its two entries from
+#                examples/settings-hooks-reread.json, off removes them. Without it the hook stays as it is
+#                (off on a first install). The script is copied either way; it does nothing without its entries.
 # --dry-run      prints what it would do, and changes nothing.
 # --uninstall    removes the Essence hook entries, the two name settings and the copied scripts.
 #                It never touches ~/.claude/essence/ (your portrait and sketchbook). Remove that by hand if you want it gone.
@@ -40,10 +44,10 @@ ESSENCE="$CLAUDE_HOME/essence"
 SETTINGS="$CLAUDE_HOME/settings.json"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 HOOK_FILES=(session-start-verify.sh essence-synthesize.sh essence-reduce.py essence-scan.py
-            essence-nudge.py essence-now.sh essence-check.py essence-brush-rules.py)
+            essence-nudge.py essence-now.sh essence-check.py essence-brush-rules.py essence-reread.py)
 TOOL_FILES=(note sketchbook-rotate)   # commands from scripts/, not hooks
 
-DRY=0; UNINSTALL=0; TZ_NAME=""; PERSON=""; AGENT=""; SCOPE=""
+DRY=0; UNINSTALL=0; TZ_NAME=""; PERSON=""; AGENT=""; SCOPE=""; REREAD=""
 usage() { sed -n '5,7p' "$0" | sed 's/^# \{0,5\}//' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,6 +57,7 @@ while [ $# -gt 0 ]; do
     --person) PERSON="${2:-}"; [ -n "$PERSON" ] || usage; shift 2;;
     --agent) AGENT="${2:-}"; [ -n "$AGENT" ] || usage; shift 2;;
     --sketchbook-scope) SCOPE="${2:-}"; [ "$SCOPE" = work ] || [ "$SCOPE" = all ] || usage; shift 2;;
+    --landscape-reread) REREAD="${2:-}"; [ "$REREAD" = on ] || [ "$REREAD" = off ] || usage; shift 2;;
     -h|--help) usage;;
     *) echo "install.sh: unknown argument $1" >&2; usage;;
   esac
@@ -71,7 +76,7 @@ newtmp() {   # a temporary file for the new settings: next to settings.json, or 
 run() { if [ "$DRY" = 0 ]; then "$@"; fi; }   # run a command unless this is a dry run
 fail() { echo "install.sh: $*" >&2; exit 1; }
 
-if [ ! -f "$REPO/examples/settings-hooks.json" ] || [ ! -d "$REPO/hooks" ]; then fail "run this from the Essence repository"; fi
+if [ ! -f "$REPO/examples/settings-hooks.json" ] || [ ! -f "$REPO/examples/settings-hooks-reread.json" ] || [ ! -d "$REPO/hooks" ]; then fail "run this from the Essence repository"; fi
 if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$(cd "$CLAUDE_CONFIG_DIR" 2>/dev/null && pwd)" != "$(cd "$CLAUDE_HOME" 2>/dev/null && pwd)" ]; then
   fail "CLAUDE_CONFIG_DIR is set to $CLAUDE_CONFIG_DIR. This installer and the hooks support only ~/.claude."
 fi
@@ -182,16 +187,37 @@ else
 fi
 
 # --- 5. settings.json ------------------------------------------------------------------------------
+# The re-read hook is optional. Without --landscape-reread it keeps the state it has now.
+if [ -z "$REREAD" ]; then
+  REREAD=off
+  if [ -f "$SETTINGS" ] && jq -e '[.hooks // {} | .[]? | .[]? | .hooks[]? | (.command // "") | select(test("\\.claude/scripts/essence-reread\\.py"))] | length > 0' "$SETTINGS" >/dev/null 2>&1; then
+    REREAD=on
+  fi
+  REREAD_CHOSEN=0
+else
+  REREAD_CHOSEN=1
+fi
+if [ "$REREAD" = on ]; then REREAD_FILE="$REPO/examples/settings-hooks-reread.json"; else REREAD_FILE=/dev/null; fi
 tmp="$(newtmp)"
-{ if [ -f "$SETTINGS" ]; then cat "$SETTINGS"; else echo '{}'; fi; } | jq --slurpfile block "$REPO/examples/settings-hooks.json" --arg tz "$TZ_PREFIX" --arg person "$PERSON" --arg agent "$AGENT" --arg scope "$SCOPE" "
+{ if [ -f "$SETTINGS" ]; then cat "$SETTINGS"; else echo '{}'; fi; } | jq --slurpfile block "$REPO/examples/settings-hooks.json" --slurpfile reread "$REREAD_FILE" --arg tz "$TZ_PREFIX" --arg person "$PERSON" --arg agent "$AGENT" --arg scope "$SCOPE" "
   ($STRIP)
   | (\$block[0] | walk(if type == \"string\" then sub(\"ESSENCE_TZ=YOUR_TIME_ZONE \"; \$tz) else . end) | .hooks) as \$b
   | .hooks = (reduce (\$b | keys[]) as \$k ((.hooks // {}); .[\$k] = ((.[\$k] // []) + \$b[\$k])))
+  | ((\$reread[0] // {}) | .hooks // {}) as \$r
+  | .hooks = (reduce (\$r | keys[]) as \$k (.hooks; .[\$k] = ((.[\$k] // []) + \$r[\$k])))
   | if \$person != \"\" then .env.ESSENCE_PERSON = \$person else . end
   | if \$agent != \"\" then .env.ESSENCE_AGENT = \$agent else . end
   | if \$scope != \"\" then .env.ESSENCE_SKETCHBOOK_SCOPE = \$scope else . end
 " > "$tmp"
 write_settings "$tmp"
+if [ "$REREAD" = on ]; then
+  echo "re-read: on. It re-reads the landscape in ESSENCE_REREAD_FILE (default ~/.claude/essence/landscapes/action-rules.md). See docs/reread.md. Undo: ./install.sh --landscape-reread off"
+  if [ "$REREAD_CHOSEN" = 1 ] && [ "$DRY" = 0 ]; then
+    python3 "$SCRIPTS/essence-reread.py" learn | sed 's/^/        /' || true
+  fi
+elif [ "$REREAD_CHOSEN" = 1 ]; then
+  echo "re-read: off. Its hook entries are not in $(t "$SETTINGS")."
+fi
 
 echo
 echo "Next: write section 1 of $(t "$ESSENCE/portrait.md") with your agent, then start a new Claude Code session."

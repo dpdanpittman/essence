@@ -15,6 +15,7 @@ There are two ways through the install. `./install.sh` does the mechanical part 
 - A check on every finished reply. If the reply breaks a rule in `~/.claude/essence/checks.json`, the turn is blocked once and your agent is told the rule.
 - A sketchbook at `~/.claude/essence/sketchbook/`: your agent's running notes, one file per month, written one clock-stamped line at a time with `note`. The session-start hook tells your agent which parts of it to read.
 - Optional: landscapes, strokes, brushes and a list of cabinets (the four kinds of files in the README), and the brush-rules check.
+- Optional, off unless you turn it on: the re-read hook. It prints one landscape of action rules at session start, after a compaction, and when the context window passes 33 and 66 percent full.
 
 ### What it costs
 
@@ -83,6 +84,8 @@ You should see `done:` lines, one per action, among them `started the sketchbook
 - everything you bring up: add `--sketchbook-scope all`. Choose this when you use your agent for personal things too and the sketchbook stays on this machine.
 
 The installer writes your answer as `ESSENCE_SKETCHBOOK_SCOPE` in the `env` block of `settings.json`. You can change it there later. [docs/sketchbook.md](sketchbook.md) has the rules.
+
+The re-read hook stays off unless you add `--landscape-reread on`. See Optional: the re-read hook, below.
 
 After the installer, go to step 5, then step 8. Step 9 is optional. To update the hooks after a `git pull`, run `./install.sh` again: it replaces only the scripts that changed, and keeps a backup of each.
 
@@ -688,6 +691,27 @@ PYTHONPATH=~/.claude/scripts python3 -P -m studio wake --dry-run
 
 The dry run uses no model, writes nothing and fetches nothing. The studio runs a real model at night when the timer is on, three short wake-ups by default, every night. Run `studio measure` first (it runs the real model a few times) and set the token limits from what it prints, before you turn the timer on.
 
+## Optional: the re-read hook
+
+A rule read at session start fades over a long session. The re-read hook prints one landscape, the person's action rules, at session start, after a compaction, and the first time the context window passes 33 and 66 percent full. It is off until you turn it on. [docs/reread.md](reread.md) has the full explanation, the settings and the hook entries.
+
+Write the landscape first, at `~/.claude/essence/landscapes/action-rules.md`, or set `ESSENCE_REREAD_FILE` in the `env` block to the landscape you have. Then:
+
+```bash
+./install.sh --landscape-reread on --dry-run
+./install.sh --landscape-reread on
+```
+
+You should see `re-read: on` and `models seen past 200k context:` with a list or `none`. Start a new session: the first context it gets begins with `[Landscape re-read] Session start`. A later `./install.sh` without the option keeps it on.
+
+Undo:
+
+```bash
+./install.sh --landscape-reread off
+```
+
+You should see `re-read: off`. Your other hooks stay.
+
 ## Optional: the sketchbook's monthly rotation
 
 The sketchbook starts a new file each month, with the open items of the old month carried to the top of the new one. `sketchbook-rotate` does it, from a daily user timer that does nothing unless the month changed. Look first:
@@ -853,7 +877,10 @@ You should see a backup line for `settings.json`, `done:  wrote ~/.claude/settin
 
    ```bash
    rm ~/.claude/scripts/session-start-verify.sh ~/.claude/scripts/essence-synthesize.sh ~/.claude/scripts/essence-reduce.py ~/.claude/scripts/essence-scan.py ~/.claude/scripts/essence-nudge.py ~/.claude/scripts/essence-now.sh ~/.claude/scripts/essence-check.py ~/.claude/scripts/essence-brush-rules.py ~/.claude/scripts/note ~/.claude/scripts/sketchbook-rotate
+   rm -f ~/.claude/scripts/essence-reread.py
    ```
+
+   The second line removes the optional re-read hook, which the installer copies too.
 
 5. If you installed the studio, follow Undo in [docs/studio.md](studio.md). If you turned on the sketchbook timer, follow Undo in [docs/sketchbook.md](sketchbook.md).
 
