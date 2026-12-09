@@ -12,6 +12,8 @@ _Real output of `hooks/session-start-verify.sh` on the invented example portrait
 
 **Start here:** [docs/setup.md](docs/setup.md) takes you from nothing to a working install in one evening: requirements, install (by hand or with `./install.sh`), the first session, the first synthesis, troubleshooting and uninstall.
 
+Using oh-my-pi instead of Claude Code? See [the OMP setup](docs/omp.md).
+
 ## What it is
 
 Each new session of a coding agent starts as a stranger. Essence closes that gap with four kinds of files that live on the owner's machine, in `~/.claude/essence/`:
@@ -406,10 +408,11 @@ This calls the real `claude` command on a temporary copy of the essence folder a
 | `ESSENCE_REREAD_MARKS` | `33,66` | re-read (the marks, in percent of the context window) |
 | `ESSENCE_REREAD_WINDOW` | unset (guessed from the transcript) | re-read (the context window in tokens) |
 | `ESSENCE_REREAD_MAX_CHARS` | `9500` | re-read (the most it prints inline; past it, it tells the agent to read the file) |
+| `ESSENCE_HOOKS_FILE` | `~/.claude/settings.json` | OMP adapter (the Claude Code hook settings file; `--essence-hooks-file` takes precedence) |
 | `STUDIO_CONFIG` | `~/.config/studio/config.json` | studio (the one config file; `--config` wins over it) |
 | `STUDIO_DIR` | the config's `studio_dir` | studio (overrides the studio folder, for tests and dry runs) |
 
-The studio is the one exception to "environment variables only". It has too many settings for that, so they live in one JSON file. Every key is in [docs/studio.md](docs/studio.md).
+The studio keeps its settings in one JSON file. Every key is in [docs/studio.md](docs/studio.md). The [OMP adapter](docs/omp.md) reads commands from a Claude Code hook settings file.
 
 ## Tests
 
@@ -426,6 +429,8 @@ The studio tests use a fake `claude` that speaks the same stream format, fake se
 `tests/test_reread.py` covers the re-read hook: session start, after a compaction, each mark once, several marks at once, the window guess, a missing, empty, binary or huge file, bad input, the settings and the installer option.
 
 `tests/test_sketchbook.py` covers the rotation in temporary folders (a month change, the carried blocks, the scope, a second run, the compatibility link, old months untouched, a dry run, the lock, late lines, the size mark), `note`, the hook lines and the installer.
+
+`bun test adapters/omp` tests the OMP adapter offline with a fake OMP extension host and local command hooks.
 
 ## The cold test
 
