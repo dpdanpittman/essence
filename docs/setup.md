@@ -98,7 +98,7 @@ Run every command from the repository folder unless a step says otherwise.
 This gets the hooks, the templates and the examples.
 
 ```bash
-git clone https://github.com/dpdanpittman/essence.git
+git clone https://github.com/thesiclab/essence.git
 cd essence
 ```
 
