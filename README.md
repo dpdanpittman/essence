@@ -6,7 +6,7 @@ Essence gives an AI coding agent a memory of who it is and how to work with its 
 
 _Real output of `hooks/session-start-verify.sh` on the invented example portrait. Lines are wrapped to fit, and one emoji and one standing-rule line are left out._
 
-- Repository: https://github.com/dpdanpittman/essence
+- Repository: https://github.com/thesiclab/essence
 - Website: https://essence.mabus.ai
 - Author: Essence is built by Dan Pittman (https://github.com/dpdanpittman)
 
