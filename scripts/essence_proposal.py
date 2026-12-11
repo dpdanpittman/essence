@@ -2,7 +2,8 @@
 import os
 from contextlib import contextmanager
 
-from essence_store import StoreError, open_store, read_at, require_native
+from essence_platform import policy_hash
+from essence_store import StoreError, fd_at, open_store, private_file, require_native, unsafe
 import essence_proposal_schema as schema
 
 COMMON = ('path', 'source', 'model')
@@ -20,22 +21,34 @@ def errors():
         raise StoreError('unsafe_store', 'The portrait has an unsupported structure.') from None
 
 
-def read_regular(parent, name, limit, optional=False):
-    """name comes from the engine, never the caller. Pin and inspect before reading."""
+def image(parent, name, limit):
+    """Read bytes and identity on one pinned descriptor; absence is an explicit precondition."""
     try:
-        return read_at(parent, name, limit)
+        with fd_at(parent, name, os.O_RDONLY) as fd:
+            st = private_file(fd, limit)
+            with os.fdopen(fd, 'rb', closefd=False) as f:
+                data = f.read(limit+1)
+            if len(data) > limit:
+                unsafe()
+            policy = policy_hash(fd)
+            if os.fstat(fd).st_ctime_ns != st.st_ctime_ns or len(data) != st.st_size:
+                raise StoreError('conflict', 'The file changed while it was being read.')
+            return data, [st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode,
+                          st.st_uid, st.st_gid, schema.digest(data), policy]
     except FileNotFoundError:
-        if optional:
-            return None
-        raise StoreError('unsafe_store', 'A required store file is missing.') from None
+        return None, None
 
 
 def base(fd, args, targets):
     meta = require_native(fd)
-    raw = read_regular(fd, DOCUMENT, schema.MAX_PORTRAIT)
-    stamp = read_regular(fd, DIGEST, 256, optional=True)
+    raw, portrait_id = image(fd, DOCUMENT, schema.MAX_PORTRAIT)
+    if raw is None:
+        unsafe()
+    stamp, digest_id = image(fd, DIGEST, 256)
     st = os.fstat(fd)
     snapshot = schema.Snapshot(raw, [meta['storeId'], st.st_dev, st.st_ino], args, targets)
+    snapshot.identities = {'portrait': portrait_id, 'digest': digest_id}
+    snapshot.stamp = stamp
     if stamp is not None and stamp.rstrip(b'\n') not in (
             snapshot.base.encode(), (snapshot.base + '  portrait.md').encode(),
             (snapshot.base + ' *portrait.md').encode()):

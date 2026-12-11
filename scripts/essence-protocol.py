@@ -12,11 +12,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 import essence_store as store
 import essence_proposal as proposal
+import essence_changes as changes
 import essence_checks as checks
 import essence_sketch as sketch
 
 LIMIT = 1024 * 1024
-CAPABILITIES = {'store': 1, 'sketch': 1, 'check': 1, **proposal.CAPABILITIES}
+CAPABILITIES = {'store': 1, 'sketch': 1, 'check': 1, **proposal.CAPABILITIES, **changes.CAPABILITIES}
 
 
 def describe(args):
@@ -44,6 +45,7 @@ OPERATIONS = {
     'store.migrate': store.migrate,
     'store.undoMigration': store.undo,
     **proposal.OPERATIONS,
+    **changes.OPERATIONS,
     'sketch.append': sketch.append,
     'check.list': checks.list_rules,
     'check.set': checks.set_rule,

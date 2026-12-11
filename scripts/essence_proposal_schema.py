@@ -165,10 +165,10 @@ class Snapshot:
 
     def bind(self, request_hash):
         self.request_hash = request_hash
-        self.id = request_hash + digest(encoded(compact([self.context, request_hash, self.base])))[:32]
+        self.id = request_hash + digest(encoded(compact([self.context, request_hash, self.base, self.identities])))[:32]
 
     def target_hash(self, section):
-        return digest(encoded(compact([self.request_hash, 'portrait', section])))
+        return target_hash(self.request_hash, section)
 
     def bounds(self, section):
         n = SECTIONS[section]
@@ -236,14 +236,21 @@ def parse_output(raw, snapshot):
     fields(obj, ('schemaVersion', 'requestHash', 'edits'))
     require(obj['requestHash'] == snapshot.request_hash)
     require(type(obj['schemaVersion']) is int and obj['schemaVersion'] == 1)
-    edits = obj['edits']
-    require(isinstance(edits, list) and len(edits) <= len(snapshot.targets))
+    return checked_edits(obj['edits'], snapshot.targets, snapshot.request_hash)
+
+
+def target_hash(request_hash, section):
+    return digest(encoded(compact([request_hash, 'portrait', section])))
+
+
+def checked_edits(edits, targets, request_hash):
+    require(isinstance(edits, list) and len(edits) <= len(targets))
     seen = set()
     for edit in edits:
         fields(edit, ('documentId', 'sectionId', 'baseHash', 'append', 'reason'))
         key = edit['sectionId']
-        require(edit['documentId'] == 'portrait' and key in snapshot.targets and key not in seen
-                and edit['baseHash'] == snapshot.target_hash(key))
+        require(edit['documentId'] == 'portrait' and key in targets and key not in seen
+                and edit['baseHash'] == target_hash(request_hash, key))
         seen.add(key)
         prose(edit['append'], 768)
         prose(edit['reason'], 192)
