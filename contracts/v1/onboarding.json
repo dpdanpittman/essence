@@ -1,0 +1,134 @@
+{
+  "protocol": { "major": 1, "minor": 0 },
+  "entry": "scripts/essence-protocol.py",
+  "transport": "python3 -I <absolute entry>; UTF-8 stdin one JSON object, EOF; UTF-8 stdout one JSON object, EOF; 1 MiB each way; typed application failures exit 0; transport failures exit nonzero",
+  "fixtures": [
+    {
+      "request": { "v": 1, "id": "probe", "op": "describe", "args": {} },
+      "response": {
+        "v": 1,
+        "id": "probe",
+        "ok": true,
+        "result": {
+          "packageVersion": "3.8.0",
+          "protocol": { "major": 1, "minor": 0 },
+          "storeFormats": { "read": [0, 1], "write": [1] },
+          "capabilities": { "store": 1 }
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "peek",
+        "op": "store.inspect",
+        "args": { "path": "/selected/store" }
+      },
+      "response": {
+        "v": 1,
+        "id": "peek",
+        "ok": true,
+        "result": {
+          "kind": "legacy",
+          "format": 0,
+          "writable": false,
+          "migrationRequired": true,
+          "documents": { "portrait": 1, "landscapes": 2, "months": 1 }
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "new",
+        "op": "store.create",
+        "args": { "path": "/selected/store", "scope": "work" }
+      },
+      "response": {
+        "v": 1,
+        "id": "new",
+        "ok": true,
+        "result": {
+          "kind": "native",
+          "format": 1,
+          "writable": true,
+          "migrationRequired": false,
+          "documents": { "portrait": 1, "landscapes": 0, "months": 0 }
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "convert",
+        "op": "store.migrate",
+        "args": { "path": "/selected/store", "fromFormat": 0 }
+      },
+      "response": {
+        "v": 1,
+        "id": "convert",
+        "ok": true,
+        "result": {
+          "kind": "native",
+          "format": 1,
+          "writable": true,
+          "migrationRequired": false,
+          "documents": { "portrait": 1, "landscapes": 2, "months": 1 },
+          "migrationId": "migration-1"
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "revert",
+        "op": "store.undoMigration",
+        "args": { "path": "/selected/store", "migrationId": "migration-1" }
+      },
+      "response": {
+        "v": 1,
+        "id": "revert",
+        "ok": false,
+        "error": {
+          "code": "conflict",
+          "message": "Store changed since migration."
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 99,
+        "id": "bad-protocol",
+        "op": "describe",
+        "args": {}
+      },
+      "response": {
+        "v": 1,
+        "id": "bad-protocol",
+        "ok": false,
+        "error": {
+          "code": "unsupported_protocol",
+          "message": "This engine supports protocol major 1."
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "future",
+        "op": "store.inspect",
+        "args": { "path": "/selected/future-store" }
+      },
+      "response": {
+        "v": 1,
+        "id": "future",
+        "ok": false,
+        "error": {
+          "code": "unsupported_format",
+          "message": "This engine cannot read this store format."
+        }
+      }
+    }
+  ],
+  "notes": "Examples use abstract paths; replace with absolute temp paths in tests. Capabilities advertise only implemented operations; later names proposal/history/context/browse/sketch/check, integer major versions. Scope = work|personal. Kind = missing|empty|legacy|native. An existing non-store or an unsafe store is a typed error. Unknown/newer stores never mutate. Error codes: unsupported_protocol, unsupported_format, unknown_operation, invalid_request, unsafe_store, not_store, conflict, io_error. Entry stays fixed; host selects trusted Python and bundled entry. All result inventory counts measure files, not model context. Prohibit private/sensitive text in errors. Add optional fields only in minor upgrades. Each repo owns its conformance tests; canonical public fixtures belong to E3."
+}

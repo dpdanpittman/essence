@@ -14,6 +14,18 @@ _Real output of `hooks/session-start-verify.sh` on the invented example portrait
 
 Using oh-my-pi instead of Claude Code? See [the OMP setup](docs/omp.md).
 
+### Native store protocol
+
+A host can inspect or create an Essence store without installing hooks or running Claude. Invoke `python3 -I` with the absolute path to the companion's `scripts/essence-protocol.py`. Resolve the script from the installed package, not the working directory. Send one UTF-8 JSON request, close stdin, and read one JSON reply. Each direction allows 1 MiB. An application error is a JSON reply with exit status zero. See the [wire examples](contracts/v1/onboarding.json).
+
+`describe` reports the package version, protocol version, readable and writable formats, and implemented capabilities. Only the versioned `store` capability is available here. A source checkout without a manifest reports a development version. Version 3.7.0 is the legacy installer, not a native engine.
+
+`store.inspect` inventories a selected canonical absolute path without changing it. Legacy format 0 is read-only. Future formats and unsafe stores are refused. `store.create` takes a new path in an existing owner-controlled profile directory and a `work` or `personal` scope. It uses the neutral portrait template. It never replaces an existing directory, installs hooks, executes store contents or scans for stores.
+
+`store.migrate` takes `fromFormat: 0`. Pause any external writer first, or migrate a separate copy. Native operations lock the store directory; unrelated tools do not share that lock. Migration leaves every document in place. Its snapshot records the absent format marker and the digest of the original tree. It stages that record, then atomically renames it to `.essence-store.json` (format 1). If interrupted before the rename, inspect reports a conflict. Run migration again to finish; it refuses if the tree changed. After the rename, inspect returns the migration ID even if the caller lost its reply. `store.undoMigration` requires that ID and the original tree digest before removing the marker.
+
+The native runtime requires Python 3, descriptor-relative file operations, directory locks, and directory `fsync`. Fresh stores are owner-only. In an imported store, only a `sketchbook/current.md` link to a local month file is accepted. Inspection returns counts, not document text.
+
 ## What it is
 
 Each new session of a coding agent starts as a stranger. Essence closes that gap with four kinds of files that live on the owner's machine, in `~/.claude/essence/`:
