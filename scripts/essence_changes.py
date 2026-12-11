@@ -32,21 +32,36 @@ class History:
         self.latest = {}
         self.decisions = {}
         self.undone = set()
+        self.last_writer = {}
         try:
             for name in self.names:
                 event = journal.read_event(db, name, identity)
                 pid, kind = event['proposalId'], event['kind']
                 if kind == 'record':
-                    schema.source(event['source'])
+                    selected = schema.selected(dict(source=event['source'], model=event['model'],
+                        targets=[dict(documentId='portrait', sectionId=k) for k in event['targets']]))
+                    schema.require(pid not in self.proposals and not event['files']
+                                   and journal.HASH.fullmatch(event['snapshotId'])
+                                   and journal.HASH.fullmatch(event['outputHash'])
+                                   and event['requestHash'] == event['snapshotId'][:32])
+                    schema.checked_edits(event['edits'], selected, event['requestHash'])
                     event['status'] = 'pending'
                     self.proposals[pid] = event
                     self.latest[interval(event['source'])] = event
                 else:
                     record = self.proposals[pid]
+                    schema.require(event['transactionId'] not in self.decisions)
+                    for target in event['files']:
+                        self.last_writer[target] = event['transactionId']
                     self.decisions[event['transactionId']] = event
                     if kind == 'undo':
+                        parent = self.decisions[event['undoOf']]
+                        schema.require(parent['kind'] == 'approve' and parent['proposalId'] == pid
+                                       and parent['transactionId'] not in self.undone and event['files'])
                         self.undone.add(event['undoOf'])
                     else:
+                        schema.require(record['status'] == 'pending' and
+                                       bool(event['files']) == bool(kind == 'approve' and record['edits']))
                         record['status'] = 'approved' if kind == 'approve' else 'rejected'
         except (TypeError, KeyError, ValueError, schema.Invalid):
             unsafe()
@@ -169,17 +184,19 @@ def decide(args, kind):
         if r['status'] != 'pending':
             conflict('This proposal already has a different decision.')
         files = {}
+        expected = {}
         if kind == 'approve':
             validate_args = dict(source=r['source'], model=r['model'], snapshotId=r['snapshotId'],
                                  output=json.dumps({'schemaVersion': 1, 'requestHash': r['requestHash'],
                                                     'edits': r['edits']}, ensure_ascii=False),
                                  targets=[{'documentId': 'portrait', 'sectionId': t} for t in r['targets']])
             snapshot, edits, after = proposal.validated(root, validate_args)
+            expected = snapshot.identities
             if edits:
                 stamp = (schema.digest(after)+'  portrait.md\n').encode()
-                files = {'portrait': (snapshot.text.encode(), after), 'digest': (journal.current(root, 'digest'), stamp)}
+                files = {'portrait': (snapshot.text.encode(), after), 'digest': (snapshot.stamp, stamp)}
         event = dict(kind=kind, transactionId=opaque(), proposalId=r['proposalId'])
-        journal.commit(root, db, identity, h.names, event, files)
+        journal.commit(root, db, identity, h.names, event, files, expected)
         return {'proposalId': r['proposalId'], 'status': terminal}
 
 
@@ -213,16 +230,18 @@ def undo(args, preview):
         tx = h.lookup(h.decisions, args['transactionId'])
         if tx['kind'] != 'approve' or not tx['files'] or tx['transactionId'] in h.undone:
             conflict('This transaction has no changes available to undo.')
+        if any(h.last_writer[k] != tx['transactionId'] for k in tx['files']):
+            conflict('A later transaction touched these files. Its changes cannot be undone by this transaction.')
+        expected = {k: images[1] for k, images in tx['images'].items()}
+        journal.check_roots(root, expected)
         files = {}
         for kind, pair in tx['files'].items():
             before, after = (journal.load_blob(db, key, kind) for key in pair)
-            if journal.current(root, kind) != after:
-                journal.conflict()
             files[kind] = (after, before)
         if preview:
             return {'transactionId': args['transactionId'], 'changes': changes(h.proposals[tx['proposalId']], True)}
         event = dict(kind='undo', transactionId=opaque(), proposalId=tx['proposalId'], undoOf=tx['transactionId'])
-        journal.commit(root, db, identity, h.names, event, files)
+        journal.commit(root, db, identity, h.names, event, files, expected)
         return {k: event[k] for k in ('transactionId', 'undoOf')}
 
 

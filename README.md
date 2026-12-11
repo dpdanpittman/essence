@@ -30,7 +30,7 @@ With `synthesis: 1`, the companion can [prepare and validate proposals](contract
 
 With `proposal: 1` and `history: 1`, record a validated result before asking for approval. Review shows each proposed bullet and its reason. Approval checks the original snapshot again. Rejection records the range separately; only an explicit retry can revisit it. Approving an empty result processes its range without changing a document. `history.previewUndo` shows the reverse changes. Undo refuses to overwrite a later edit and does not make the source eligible again.
 
-The store keeps its journal, preimages and decisions under `.essence-state`, private to the owner. Back up that directory with the portrait and digest. Native writers share the store lock; unrelated editors do not. If a write stops before commit, the next review or `proposal.recover` restores the preimages. Read-only inspection reports the interruption without changing the store. If recovery finds a later user edit, it stops instead of replacing it.
+Back up `.essence-state` with the portrait and digest: it contains private preimages, decisions and recovery data. Native writers sharing the store lock get an all-or-nothing view of a change. Other readers can see the portrait and digest change at different times. When an outside editor races a write, the companion keeps displaced files rather than discarding them and reports a conflict. It refuses writes on filesystems without atomic exchange. After an interruption, `proposal.recover` or the next review restores the original files; if it cannot do that without displacing newer work, it leaves both versions for the owner. Read-only inspection never performs recovery.
 
 ## What it is
 

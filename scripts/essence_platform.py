@@ -25,6 +25,41 @@ def exclusive_rename(src_fd, src, dst_fd, dst):
         raise OSError(c.get_errno(), 'Cannot move format record without replacing an existing entry')
 
 
+def exchange(src_fd, src, dst_fd, dst):
+    name = 'renameatx_np' if sys.platform == 'darwin' else 'renameat2'
+    fn = native(name, c.c_int, c.c_int, c.c_char_p, c.c_int, c.c_char_p, c.c_uint)
+    if fn(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), 2) != 0:
+        raise OSError(c.get_errno(), 'Atomic file exchange failed')
+
+
+def copy_policy(src, dst):
+    """Copy the effective access policy while the staged file is still private."""
+    original = os.fstat(src)
+    staged = os.fstat(dst)
+    if (staged.st_uid, staged.st_gid) != (original.st_uid, original.st_gid):
+        os.fchown(dst, original.st_uid, original.st_gid)
+    os.fchmod(dst, original.st_mode & 0o7777)
+    if sys.platform == 'darwin':
+        copy = native('fcopyfile', c.c_int, c.c_int, c.c_int, c.c_void_p, c.c_uint32)
+        if copy(src, dst, None, 1 | 4) != 0:  # COPYFILE_ACL | COPYFILE_XATTR
+            raise OSError(c.get_errno(), 'Cannot preserve file access policy')
+    else:
+        attrs = {k: os.getxattr(src, k) for k in os.listxattr(src)}
+        inherited = set(os.listxattr(dst))
+        for key in inherited:
+            if key not in attrs:
+                os.removexattr(dst, key)
+        for key, value in attrs.items():
+            if key not in inherited or os.getxattr(dst, key) != value:
+                os.setxattr(dst, key, value)
+        if attrs != {k: os.getxattr(dst, k) for k in os.listxattr(dst)}:
+            raise OSError(errno.EACCES, 'Cannot preserve file access policy')
+    staged = os.fstat(dst)
+    if ((staged.st_mode, staged.st_uid, staged.st_gid) !=
+            (original.st_mode, original.st_uid, original.st_gid) or acl_grants(dst)):
+        raise OSError(errno.EACCES, 'Cannot preserve file access policy')
+
+
 def acl_grants(fd, ancestor=False):
     # Linux's POSIX ACL mask is reflected in the group mode bits. Darwin's
     # extended allow entries are independent of those bits and can be inherited.

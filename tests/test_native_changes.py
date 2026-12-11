@@ -76,8 +76,103 @@ class Changes(unittest.TestCase):
         self.assertFalse(self.stamp.exists())
         self.assertEqual(self.ok('proposal.cursors', **self.key)['accepted'], [args['source']])
         self.assertEqual(self.call('history.undo', transactionId=tid)['error']['code'], 'conflict')
-        for path in (self.root/'.essence-state').iterdir():
-            self.assertEqual(path.stat().st_mode & 0o077, 0)
+        state = self.root/'.essence-state'
+        self.assertEqual(state.stat().st_mode & 0o077, 0)
+        for path in state.iterdir():
+            if not path.name.startswith('held-'):  # Displaced originals retain their original policy.
+                self.assertEqual(path.stat().st_mode & 0o077, 0)
+
+    def hooked_approve(self, pid, hook):
+        program = ('import sys, os, runpy\nsys.path.insert(0, sys.argv[1]); import essence_journal as j\n'
+                   + hook + '\nrunpy.run_path(sys.argv[2],run_name="__main__")')
+        args = {'path':str(self.root), 'proposalId':pid}
+        proc = subprocess.run([sys.executable, '-IBS', '-c', program, str(protocol.ENTRY.parent),
+                               str(protocol.ENTRY)], input=json.dumps(dict(v=1, id='race', op='proposal.approve', args=args)),
+                              capture_output=True, text=True, timeout=5, check=True)
+        return json.loads(proc.stdout)
+
+    def test_exchange_restores_an_external_save_between_compare_and_rename(self):
+        args = self.stage_args(1)
+        pid = self.record(**args)
+        reply = self.hooked_approve(pid, '''original = j.exchange
+def save(src_fd, src, dst_fd, dst):
+    j.exchange = original
+    j.new_file(src_fd, 'editor-save', b'Concurrent owner save.')
+    os.replace('editor-save', src, src_dir_fd=src_fd, dst_dir_fd=src_fd)
+    original(src_fd, src, dst_fd, dst)
+j.exchange = save''')
+        self.assertEqual(reply['error']['code'], 'conflict')
+        self.assertEqual(self.doc.read_bytes(), b'Concurrent owner save.')
+        self.assertFalse(self.stamp.exists())
+        self.assertEqual(self.ok('proposal.cursors', **self.key)['pending'], [args['source']])
+
+    def test_failure_on_second_swap_rolls_back_before_reply(self):
+        pid = self.record(**self.stage_args(1))
+        original = self.doc.stat()
+        reply = self.hooked_approve(pid, '''original = j.swap
+def stop(root, db, kind, *args):
+    if kind == 'digest':
+        j.swap = original
+        raise OSError('synthetic publication failure')
+    original(root, db, kind, *args)
+j.swap = stop''')
+        self.assertFalse(reply['ok'])
+        self.assertEqual(self.doc.read_bytes(), self.original)
+        self.assertEqual(self.doc.stat().st_ino, original.st_ino)
+        self.assertFalse(self.stamp.exists())
+        self.assertFalse((self.root/'.essence-state/pending.json').exists())
+        self.assertEqual(self.ok('proposal.review', proposalId=pid)['status'], 'pending')
+
+    def test_same_bytes_at_a_new_inode_conflict_even_on_empty_approval(self):
+        pid = self.record(**self.stage_args(1, empty=True))
+        tmp = self.root/'new-portrait'
+        tmp.write_bytes(self.doc.read_bytes())
+        os.replace(tmp, self.doc)
+        self.assertEqual(self.call('proposal.approve', proposalId=pid)['error']['code'], 'conflict')
+        self.assertEqual(self.history(), [])
+
+    def test_older_approval_cannot_undo_a_later_identical_after_image(self):
+        self.ok('proposal.approve', proposalId=self.record(**self.stage_args(1)))
+        first = self.history()[0]['transactionId']
+        applied = self.doc.read_bytes()
+        self.doc.write_bytes(self.original)
+        self.stamp.unlink()
+        self.ok('proposal.approve', proposalId=self.record(**self.stage_args(2)))
+        self.assertEqual(self.doc.read_bytes(), applied)
+        reply = self.call('history.undo', transactionId=first)
+        self.assertEqual(reply['error']['code'], 'conflict')
+        self.assertIn('later transaction', reply['error']['message'])
+        self.assertEqual(self.doc.read_bytes(), applied)
+
+    def test_read_only_digest_refuses_without_installing_a_new_portrait(self):
+        self.stamp.write_text(hashlib.sha256(self.original).hexdigest())
+        self.stamp.chmod(0o400)
+        pid = self.record(**self.stage_args(1))
+        self.assertEqual(self.call('proposal.approve', proposalId=pid)['error']['code'], 'unsafe_store')
+        self.assertEqual(self.doc.read_bytes(), self.original)
+        self.assertEqual(self.history(), [])
+
+    def test_replacement_preserves_xattrs_owner_group_and_mode(self):
+        key = 'user.essence-test'
+        if sys.platform == 'darwin':
+            subprocess.run(['xattr', '-w', key, 'private-note', self.doc], check=True)
+        else:
+            os.setxattr(self.doc, key, b'private-note')
+        self.doc.chmod(0o640)
+        original = self.doc.stat()
+        self.ok('proposal.approve', proposalId=self.record(**self.stage_args(1)))
+        replaced = self.doc.stat()
+        self.assertEqual((replaced.st_uid, replaced.st_gid, replaced.st_mode),
+                         (original.st_uid, original.st_gid, original.st_mode))
+        note = (subprocess.check_output(['xattr', '-p', key, self.doc]).strip() if sys.platform == 'darwin'
+                else os.getxattr(self.doc, key))
+        self.assertEqual(note, b'private-note')
+
+    def test_missing_terminal_event_does_not_reopen_a_rejected_range(self):
+        args = self.stage_args(1)
+        self.ok('proposal.reject', proposalId=self.record(**args))
+        max((self.root/'.essence-state').glob('event-*.json')).unlink()
+        self.assertEqual(self.call('proposal.status', source=args['source'])['error']['code'], 'unsafe_store')
 
     def test_range_replay_cannot_substitute_a_different_pending_submission(self):
         args = self.stage_args(1)

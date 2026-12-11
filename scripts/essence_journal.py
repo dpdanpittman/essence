@@ -1,13 +1,14 @@
 """Private, redo-free file transactions. Rename of the journal to an event is commit."""
 from contextlib import contextmanager
+import errno
 import json
 import os
 import re
 import stat
 
-from essence_platform import acl_grants, exclusive_rename
+from essence_platform import acl_grants, copy_policy, exchange, exclusive_rename
 from essence_store import PENDING as JOURNAL, STATE, StoreError, check_owned, fd_at, new_file, unsafe
-from essence_proposal import DIGEST, DOCUMENT, read_regular
+from essence_proposal import DIGEST, DOCUMENT, image
 from essence_proposal_schema import MAX_PORTRAIT, compact, digest
 
 SCRATCH = 'write.part'
@@ -82,24 +83,14 @@ def clear_scratch(db):
     os.unlink(SCRATCH, dir_fd=db)
 
 
-def replace(db, parent, name, raw, mode=0o600):
+def publish(db, name, raw):
     clear_scratch(db)
     new_file(db, SCRATCH, raw)
-    if mode != 0o600:
-        with fd_at(db, SCRATCH, os.O_RDONLY) as fd:
-            os.fchmod(fd, mode)
-            os.fsync(fd)
-    if db == parent:
-        # Journal, events and blobs are immutable: a competing new entry wins.
-        try:
-            exclusive_rename(db, SCRATCH, parent, name)
-        except FileExistsError:
-            conflict()
-    else:
-        os.replace(SCRATCH, name, src_dir_fd=db, dst_dir_fd=parent)
-    os.fsync(parent)
-    if db != parent:
-        os.fsync(db)
+    try:
+        exclusive_rename(db, SCRATCH, db, name)
+    except FileExistsError:
+        conflict()
+    os.fsync(db)
 
 
 def blob(db, raw):
@@ -109,7 +100,7 @@ def blob(db, raw):
     name = 'blob-' + key
     old = private_read(db, name, len(raw), optional=True)
     if old is None:
-        replace(db, db, name, raw)
+        publish(db, name, raw)
     elif old != raw:
         unsafe()
     return key
@@ -126,9 +117,14 @@ def load_blob(db, key, kind):
     return raw
 
 
-def current(root, kind):
-    name, limit = FILES[kind]
-    return read_regular(root, name, limit, optional=kind == 'digest')
+def identity_at(parent, name, kind):
+    return image(parent, name, FILES[kind][1])[1]
+
+
+def check_roots(root, expected):
+    for kind, version in expected.items():
+        if identity_at(root, FILES[kind][0], kind) != version:
+            conflict()
 
 
 def read_event(db, name, identity, optional=False):
@@ -139,51 +135,94 @@ def read_event(db, name, identity, optional=False):
         event = json.loads(raw)
         if not isinstance(event, dict) or event.pop('checksum', None) != digest(compact(event).encode()):
             unsafe()
+        if name != JOURNAL and private_read(db, 'seal-'+name, 64) != digest(compact(event).encode()).encode():
+            unsafe()
         if (type(event['version']) is not int or event['version'] != 1 or event['store'] != identity or
                 not EVENT.fullmatch(event['file']) or (name != JOURNAL and event['file'] != name) or
                 event['kind'] not in ('record', 'approve', 'reject', 'undo') or
                 not isinstance(event['files'], dict) or event['files'].keys() not in (set(), FILES.keys())):
             unsafe()
+        if (not re.fullmatch('[0-9a-f]{32}', event['proposalId']) or
+                event['kind'] != 'record' and not re.fullmatch('[0-9a-f]{32}', event['transactionId']) or
+                event['images'].keys() != event['files'].keys()):
+            unsafe()
+        for kind, images in event['images'].items():
+            if len(images) != 2:
+                unsafe()
+            for ref, key in zip(images, event['files'][kind]):
+                if ref is None:
+                    if kind != 'digest' or key is not None:
+                        unsafe()
+                elif (not isinstance(ref, list) or len(ref) != 8 or not all(type(v) is int for v in ref[:7])
+                      or ref[7] != key or not HASH.fullmatch(key)):
+                    unsafe()
         for pair in event['files'].values():
             if not isinstance(pair, list) or len(pair) != 2:
                 unsafe()
-    except (TypeError, KeyError, ValueError, RecursionError):
+    except (TypeError, KeyError, ValueError, AttributeError, RecursionError):
         unsafe()
     return event
 
 
-def swap(root, db, kind, raw):
-    name, _ = FILES[kind]
-    try:
-        st = os.stat(name, dir_fd=root, follow_symlinks=False)
-        check_owned(st)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not st.st_mode & stat.S_IWUSR:
-            unsafe()
-        mode = st.st_mode & 0o777
-    except FileNotFoundError:
-        mode = 0o600
+def slot(event, kind):
+    return 'held-' + event['transactionId'] + '-' + kind
+
+
+def stage(root, db, event, kind, expected, raw):
+    name = FILES[kind][0]
     if raw is None:
-        os.unlink(name, dir_fd=root)
-        os.fsync(root)
-    else:
-        replace(db, root, name, raw, mode)
+        return None
+    held = slot(event, kind)
+    new_file(db, held, raw)
+    if expected is not None:
+        with fd_at(root, name, os.O_RDONLY) as src, fd_at(db, held, os.O_RDONLY) as dst:
+            copy_policy(src, dst)
+            os.fsync(dst)
+    os.fsync(db)
+    return identity_at(db, held, kind)
+
+
+def swap(root, db, kind, held, live, parked):
+    """Never unlink or overwrite an inode. Exchange, or move exclusively to an empty slot."""
+    name = FILES[kind][0]
+    if identity_at(root, name, kind) != live or identity_at(db, held, kind) != parked:
+        conflict()
+    try:
+        if live is None:
+            exclusive_rename(db, held, root, name)
+        elif parked is None:
+            exclusive_rename(root, name, db, held)
+        else:
+            exchange(root, name, db, held)
+    except (FileNotFoundError, FileExistsError):
+        conflict()
+    except OSError as e:
+        if e.errno in (errno.ENOSYS, errno.ENOTSUP, errno.EINVAL):
+            raise StoreError('unavailable', 'This store requires atomic file exchange and no-replace rename.') from None
+        raise
+    os.fsync(root)
+    os.fsync(db)
+    if identity_at(root, name, kind) != parked or identity_at(db, held, kind) != live:
+        conflict()
 
 
 def move(root, db, event, rollback):
-    # Preflight *all* affected files before restoring any. Unexpected third values stay intact.
-    actions = []
-    for kind, pair in event['files'].items():
-        before, after = (load_blob(db, key, kind) for key in pair)
-        seen = current(root, kind)
-        if seen != before and not (rollback and seen == after):
+    for kind, (before, after) in event['images'].items():
+        held = slot(event, kind)
+        if not rollback:
+            swap(root, db, kind, held, before, after)
+            continue
+        live = identity_at(root, FILES[kind][0], kind)
+        parked = identity_at(db, held, kind)
+        if parked == after:
+            # Not exchanged, or already restored. An unrelated live edit stays put.
+            continue
+        if live != after:
+            conflict()  # Never exchange an externally edited published image back.
+        if parked is None and before is not None or parked is not None and before is None:
             conflict()
-        wanted = before if rollback else after
-        if seen != wanted:
-            actions.append((kind, seen, wanted))
-    for kind, expected, wanted in actions:
-        if current(root, kind) != expected:
-            conflict()
-        swap(root, db, kind, wanted)
+        # A racing save displaced by our exchange is the one to restore, not an older blob.
+        swap(root, db, kind, held, live, parked)
 
 
 def recover(root, db, identity):
@@ -192,11 +231,16 @@ def recover(root, db, identity):
     event = read_event(db, JOURNAL, identity, optional=True)
     if event is None:
         return False
-    if event['kind'] not in ('approve', 'undo') or not event['files']:
-        unsafe()
-    if private_read(db, event['file'], MAX_EVENT, optional=True) is not None:
+    if event['files'] and event['kind'] not in ('approve', 'undo'):
         unsafe()
     move(root, db, event, rollback=True)
+    marker = 'seal-' + event['file']
+    seal = private_read(db, marker, 64, optional=True)
+    if seal is not None:
+        if seal != digest(compact(event).encode()).encode():
+            unsafe()
+        os.unlink(marker, dir_fd=db)
+        os.fsync(db)
     os.unlink(JOURNAL, dir_fd=db)
     os.fsync(db)
     return True
@@ -206,26 +250,47 @@ def event_names(db):
     if db is None:
         return []
     with os.scandir(db) as entries:
-        return sorted(x.name for x in entries if EVENT.fullmatch(x.name))
+        names, seals = [], set()
+        for item in entries:
+            if EVENT.fullmatch(item.name):
+                names.append(item.name)
+            elif item.name.startswith('seal-event-'):
+                seals.add(item.name[5:])
+    names.sort()
+    if seals != set(names) or any(int(n[6:-5]) != i for i, n in enumerate(names, 1)):
+        unsafe()
+    return names
 
 
-def commit(root, db, identity, names, event, files):
+def commit(root, db, identity, names, event, files, expected=None):
+    for k in files:
+        if expected[k] is not None and not expected[k][4] & stat.S_IWUSR:
+            unsafe()
     number = int(names[-1][6:-5])+1 if names else 1
     name = f'event-{number:016d}.json'
-    pairs = {k: [blob(db, a), blob(db, b)] for k, (a, b) in files.items()}
-    event.update(version=1, store=identity, file=name, files=pairs)
-    event['checksum'] = digest(compact(event).encode())
-    raw = compact(event).encode()
+    expected = expected or {}
+    check_roots(root, expected)
+    pairs, images = {}, {}
+    for k, (before, after) in files.items():
+        pairs[k] = [blob(db, before), blob(db, after)]
+        images[k] = [expected[k], stage(root, db, event, k, expected[k], after)]
+    event.update(version=1, store=identity, file=name, files=pairs, images=images)
+    checksum = digest(compact(event).encode())
+    raw = compact(dict(event, checksum=checksum)).encode()
     if len(raw) > MAX_EVENT:
         raise StoreError('invalid_request', 'The proposal is too large to record.')
-    if files:
+    publish(db, JOURNAL, raw)
+    try:
         # Both complete images and all intended hashes are durable before the first rename.
-        replace(db, db, JOURNAL, raw)
+        check_roots(root, expected)
         move(root, db, event, rollback=False)
+        publish(db, 'seal-'+name, checksum.encode())
+        check_roots(root, {k: images[k][1] if k in images else v for k, v in expected.items()})
         try:
             exclusive_rename(db, JOURNAL, db, name)
         except FileExistsError:
             conflict()
-        os.fsync(db)
-    else:
-        replace(db, db, name, raw)
+    except (OSError, StoreError):
+        recover(root, db, identity)
+        raise
+    os.fsync(db)
