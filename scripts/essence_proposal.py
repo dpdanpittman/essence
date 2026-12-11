@@ -45,6 +45,9 @@ def base(fd, args, targets):
 
 def validated(fd, args):
     snapshot = base(fd, args, schema.selected(args))
+    token = args['snapshotId']
+    schema.require(isinstance(token, str) and len(token) == 64 and all(c in '0123456789abcdef' for c in token))
+    snapshot.bind(token[:32])
     if snapshot.id != args['snapshotId']:
         raise StoreError('conflict', 'The proposal no longer matches its source or store snapshot.')
     edits = schema.parse_output(args['output'], snapshot)
