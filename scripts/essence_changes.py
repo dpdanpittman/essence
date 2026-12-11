@@ -37,6 +37,10 @@ class History:
             for name in self.names:
                 event = journal.read_event(db, name, identity)
                 journal.check_displaced(db, event)
+                if event['kind'] == 'edit':
+                    for target in event['files']:
+                        self.last_writer[target] = event['transactionId']
+                    continue  # manual portrait edits are not learned proposals
                 pid, kind = event['proposalId'], event['kind']
                 if kind == 'record':
                     selected = schema.selected(dict(source=event['source'], model=event['model'],
