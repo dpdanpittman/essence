@@ -11,9 +11,10 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.append(str(SCRIPTS))
 import essence_store as store
+import essence_proposal as proposal
 
 LIMIT = 1024 * 1024
-CAPABILITIES = {'store': 1}
+CAPABILITIES = {'store': 1, **proposal.CAPABILITIES}
 
 
 def describe(args):
@@ -38,6 +39,7 @@ OPERATIONS = {
     'store.create': store.create,
     'store.migrate': store.migrate,
     'store.undoMigration': store.undo,
+    **proposal.OPERATIONS,
 }
 FIELDS = {'describe': set(), 'store.inspect': {'path'}, 'store.create': {'path', 'scope'},
           'store.migrate': {'path', 'fromFormat'}, 'store.undoMigration': {'path', 'migrationId'}}
@@ -77,7 +79,7 @@ def reply(raw):
             invalid()
         if op not in OPERATIONS:
             raise store.StoreError('unknown_operation', 'Use an operation advertised by this engine.')
-        if set(args) != FIELDS[op]:
+        if op in FIELDS and set(args) != FIELDS[op]:
             invalid()
         result = OPERATIONS[op](args)
         return {'v': 1, 'id': rid, 'ok': True, 'result': result}

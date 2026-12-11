@@ -59,6 +59,8 @@ class NativeStore(unittest.TestCase):
         for src in (REPO / 'scripts').glob('*.py'):
             shutil.copy(src, self.entry.parent)
         shutil.copytree(REPO / 'templates', pkg / 'templates')
+        (pkg / 'hooks').mkdir()
+        shutil.copy(REPO / 'hooks/essence-scan.py', pkg / 'hooks')
         (pkg / 'package.json').write_text('{"version":"3.8.0"}')
         self.legacy()
         fresh = self.home / 'fresh'
@@ -79,6 +81,11 @@ class NativeStore(unittest.TestCase):
                     request['args']['migrationId'] = migration
                     (self.root / 'portrait.md').write_text('A later edit.\n')
                 actual = self.raw(json.dumps(request).encode())
+                if request['op'] == 'describe' and expected['ok']:
+                    # The onboarding example specifies required capabilities, not an exhaustive list.
+                    advertised = actual['result'].pop('capabilities')
+                    for key, major in expected['result'].pop('capabilities').items():
+                        self.assertEqual(advertised.get(key), major)
                 if request['op'] == 'store.migrate':
                     migration = actual['result']['migrationId']
                     self.assertTrue(migration)
