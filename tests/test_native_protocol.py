@@ -182,7 +182,7 @@ class NativeStore(unittest.TestCase):
         self.legacy()
         token = self.migrate()
         state = self.root / '.essence-state'
-        state.mkdir()
+        state.mkdir(mode=0o700)
         (state / 'pending').write_bytes(b'pending proposal')
         self.assertEqual(self.call('store.undoMigration', migrationId=token)['error']['code'], 'conflict')
         self.assertTrue((self.root / META).exists())
