@@ -3,7 +3,7 @@
     "major": 1,
     "minor": 0
   },
-  "notes": "Substitute $STORE with a caller-owned native test store, $SNAPSHOT with the returned snapshotId, $BASE with the selected target baseHash in the JSON prompt, $SYSTEM and $PROMPT with the exact synthesis strings and $PROPOSAL with the returned proposalId. Other data is literal; omitted optional targets select portrait/communication and portrait/lessons.",
+  "notes": "Substitute $STORE with a caller-owned native store, $SNAPSHOT with the returned snapshotId, $REQUEST with the requestHash in the JSON prompt and $BASE with its selected target baseHash. Treat all tokens as opaque. $SYSTEM and $PROMPT are the exact synthesis strings, $PROPOSAL the returned proposalId. Omitted targets select portrait/communication and portrait/lessons. Always echo requestHash, even for empty edits.",
   "limits": {
     "messages": 128,
     "messagesJsonBytes": 24576,
@@ -14,6 +14,7 @@
   },
   "modelOutput": {
     "schemaVersion": 1,
+    "requestHash": "$REQUEST",
     "edits": [
       {
         "documentId": "portrait",
@@ -85,7 +86,7 @@
             "id": "example"
           },
           "snapshotId": "$SNAPSHOT",
-          "output": "{\"schemaVersion\":1,\"edits\":[]}"
+          "output": "{\"schemaVersion\":1,\"requestHash\":\"$REQUEST\",\"edits\":[]}"
         }
       },
       "response": {
@@ -118,7 +119,7 @@
             "id": "example"
           },
           "snapshotId": "$SNAPSHOT",
-          "output": "{\"schemaVersion\":1,\"edits\":[],\"path\":\"private\"}"
+          "output": "{\"schemaVersion\":1,\"requestHash\":\"$REQUEST\",\"edits\":[],\"path\":\"private\"}"
         }
       },
       "expectedErrorCode": "invalid_request"

@@ -16,7 +16,7 @@ WIRE = json.loads((ROOT / 'contracts/v1/synthesis.json').read_text())
 
 def call(op, args):
     req = {'v': 1, 'id': 'test', 'op': op, 'args': args}
-    run = subprocess.run([sys.executable, '-I', str(ENTRY)], input=json.dumps(req),
+    run = subprocess.run([sys.executable, '-I', '-S', str(ENTRY)], input=json.dumps(req),
                          capture_output=True, text=True, check=True, timeout=5)
     return json.loads(run.stdout)
 
@@ -43,9 +43,10 @@ class ProposalCase(unittest.TestCase):
         prepared = self.prepared()
         args = {k: v for k, v in self.args.items() if k != 'messages'}
         args['snapshotId'] = prepared['snapshotId']
-        target = json.loads(prepared['prompt'])['targets'][0]
+        prompt = json.loads(prepared['prompt'])
+        target = prompt['targets'][0]
         edit = dict(WIRE['modelOutput']['edits'][0], baseHash=target['baseHash'])
-        return args, {'schemaVersion': 1, 'edits': [edit]}
+        return args, {'schemaVersion': 1, 'requestHash': prompt['requestHash'], 'edits': [edit]}
 
     def test_preview_quotes_supplied_text_and_discloses_only_selected_sections(self):
         raw = self.doc.read_bytes().replace(b'### 1. IDENTITY', b'### 1. IDENTITY\nprivate identity marker')
@@ -80,8 +81,8 @@ class ProposalCase(unittest.TestCase):
         for change in ({'sectionId': 'identity'}, {'documentId': '../portrait.md'}, {'command': 'date'},
                        {'reason': 'password: example'}, {'append': 'api_key = example-not-real'},
                        {'append': '[link](file:///private)'}, {'append': 'check ../store'},
-                       {'append': 'hello\n### 1. IDENTITY'}, {'baseHash': '0'*64}):
-            invalid.append(json.dumps({'schemaVersion': 1, 'edits': [dict(obj['edits'][0], **change)]}))
+                       {'append': '---'}, {'append': 'hello\n### 1. IDENTITY'}, {'baseHash': '0'*64}):
+            invalid.append(json.dumps(dict(obj, edits=[dict(obj['edits'][0], **change)])))
         before = self.doc.read_bytes()
         for output in invalid:
             with self.subTest(length=len(output)):
@@ -113,3 +114,32 @@ class ProposalCase(unittest.TestCase):
         self.doc.write_bytes(self.doc.read_bytes().replace(b'### 2. COMMUNICATION', b'### 2. TRUST & AUTONOMY'))
         result = call('proposal.prepare', self.args)
         self.assertEqual(result['error']['code'], 'unsafe_store')
+
+    def test_quoted_heading_never_opens_a_disclosure_boundary(self):
+        original = self.doc.read_bytes()
+        for opening, closing in ((b'```\n', b'\n```\n'), (b'<!--\n', b'\n-->\n')):
+            self.doc.write_bytes(original.replace(b'### 2. COMMUNICATION', opening + b'### 2. COMMUNICATION' +
+                                                  closing + b'private identity text\n ### 2. COMMUNICATION'))
+            result = call('proposal.prepare', self.args)
+            self.assertEqual(result['error']['code'], 'unsafe_store')
+            self.assertNotIn('private identity text', json.dumps(result))
+
+    def test_provider_never_receives_a_digest_of_unselected_sections(self):
+        old = self.prepared()
+        original = self.doc.read_bytes()
+        self.doc.write_bytes(original.replace(b'### 1. IDENTITY', b'### 1. IDENTITY\nOther identity.'))
+        new = self.prepared()
+        self.assertNotEqual(old['snapshotId'], new['snapshotId'])
+        self.assertEqual(old['prompt'], new['prompt'])
+        self.assertNotIn(hashlib.sha256(original).hexdigest(), old['prompt'])
+
+    def test_no_misrouted_response_even_for_approved_empty_candidate(self):
+        _, reply = self.model()
+        self.args['messages'][0]['text'] = 'The redacted message.'
+        destination, fresh = self.model()
+        self.assertNotEqual(reply['requestHash'], fresh['requestHash'])
+        for edits in (reply['edits'], []):
+            old = json.dumps(dict(reply, edits=edits))
+            self.assertEqual(call('proposal.validate', dict(destination, output=old))['error']['code'], 'invalid_request')
+        mixed = json.dumps(dict(fresh, edits=reply['edits']))
+        self.assertEqual(call('proposal.validate', dict(destination, output=mixed))['error']['code'], 'invalid_request')
