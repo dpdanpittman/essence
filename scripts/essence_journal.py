@@ -5,6 +5,7 @@ import os
 import re
 import stat
 
+from essence_platform import acl_grants, exclusive_rename
 from essence_store import PENDING as JOURNAL, STATE, StoreError, check_owned, fd_at, new_file, unsafe
 from essence_proposal import DIGEST, DOCUMENT, read_regular
 from essence_proposal_schema import MAX_PORTRAIT, compact, digest
@@ -43,8 +44,9 @@ def state(root, create):
     except NotADirectoryError:
         unsafe()
     try:
-        check_private(os.fstat(handle))
-        if os.fstat(handle).st_dev != os.fstat(root).st_dev:
+        st = os.fstat(handle)
+        check_private(st)
+        if acl_grants(handle) or st.st_dev != os.fstat(root).st_dev:
             unsafe()
         yield handle
     finally:
@@ -87,7 +89,14 @@ def replace(db, parent, name, raw, mode=0o600):
         with fd_at(db, SCRATCH, os.O_RDONLY) as fd:
             os.fchmod(fd, mode)
             os.fsync(fd)
-    os.replace(SCRATCH, name, src_dir_fd=db, dst_dir_fd=parent)
+    if db == parent:
+        # Journal, events and blobs are immutable: a competing new entry wins.
+        try:
+            exclusive_rename(db, SCRATCH, parent, name)
+        except FileExistsError:
+            conflict()
+    else:
+        os.replace(SCRATCH, name, src_dir_fd=db, dst_dir_fd=parent)
     os.fsync(parent)
     if db != parent:
         os.fsync(db)
@@ -213,7 +222,10 @@ def commit(root, db, identity, names, event, files):
         # Both complete images and all intended hashes are durable before the first rename.
         replace(db, db, JOURNAL, raw)
         move(root, db, event, rollback=False)
-        os.rename(JOURNAL, name, src_dir_fd=db, dst_dir_fd=db)
+        try:
+            exclusive_rename(db, JOURNAL, db, name)
+        except FileExistsError:
+            conflict()
         os.fsync(db)
     else:
         replace(db, db, name, raw)
