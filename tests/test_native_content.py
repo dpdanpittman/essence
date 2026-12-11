@@ -46,6 +46,10 @@ class NativeContent(unittest.TestCase):
         r = self.ok('context.select', event='compact', budgetBytes=32, actionLandscape=one['id'])
         self.assertEqual([x['id'] for x in r['items']], ['portrait', one['id']])
         self.assertTrue(all(x['omitted'] for x in r['items']))
+        identity = self.ok('context.select', event='start')['items'][0]
+        self.assertIn('### 1.', identity['text'])
+        self.assertNotIn('### 2.', identity['text'])
+        self.assertTrue(identity['omitted'])
         self.assertLessEqual(sum(len(x['text'].encode()) for x in r['items']), 32)
 
     def test_stale_manual_edit_preserves_newer_text(self):
@@ -65,6 +69,23 @@ class NativeContent(unittest.TestCase):
         self.assertIsNone(last['nextCursor'])
         self.assertEqual(first['baseHash'], hashlib.sha256(saved.encode()).hexdigest())
         self.assertEqual(self.ok('browse.list', kind='month')['items'][0]['id'], 'month:2026-12')
+
+    def test_search_month_only_emits_matches_and_resumes_long_unicode_lines(self):
+        hit = 'Local Pear ' + '𐐀' * 4500 + '\n'
+        (self.store / 'sketchbook/2026-12.md').write_text('omit me\n' + hit + 'skip\nDry PEAR\n')
+        first = self.ok('browse.read', id='month:2026-12', query='pear')
+        rest = self.ok('browse.read', id='month:2026-12', query='pear', cursor=first['nextCursor'])
+        self.assertEqual(first['text'] + rest['text'], hit + 'Dry PEAR\n')
+        self.assertIsNone(rest['nextCursor'])
+
+    def test_landscape_returns_only_existing_local_links_and_current_triggers(self):
+        row = self.landscape('orchard', 'pear')
+        self.ok('browse.create', kind='brush', slug='account', title='Account')
+        doc = '# Orchard\nTriggers: pear\n(brushes/account.md) (strokes/missing.md) (../brushes/bad.md)\n'
+        self.ok('browse.edit', id=row['id'], baseHash=row['baseHash'], text=doc)
+        page = self.ok('browse.read', id=row['id'])
+        self.assertEqual(page['links'], ['brush:account'])
+        self.assertEqual(page['triggers'], ['pear'])
 
     def test_read_and_edit_never_follow_a_store_document_symlink(self):
         target = self.home / 'not-a-landscape'

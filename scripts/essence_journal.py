@@ -128,7 +128,7 @@ def read_event(db, name, identity, optional=False):
             unsafe()
         if (type(event['version']) is not int or event['version'] != 1 or event['store'] != identity or
                 not EVENT.fullmatch(event['file']) or (name != JOURNAL and event['file'] != name) or
-                event['kind'] not in ('record', 'approve', 'reject', 'undo') or
+                event['kind'] not in ('record', 'approve', 'reject', 'undo', 'edit') or
                 not isinstance(event['files'], dict) or event['files'].keys() not in (set(), FILES.keys())):
             unsafe()
         if (not re.fullmatch('[0-9a-f]{32}', event['proposalId']) or
@@ -233,7 +233,7 @@ def recover(root, db, identity):
         os.unlink(JOURNAL, dir_fd=db)
         os.fsync(db)
         return True
-    if event['files'] and event['kind'] not in ('approve', 'undo'):
+    if event['files'] and event['kind'] not in ('approve', 'undo', 'edit'):
         unsafe()
     move(root, db, event, rollback=True)
     marker = 'seal-' + event['file']

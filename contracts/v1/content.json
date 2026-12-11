@@ -1,0 +1,141 @@
+{
+  "protocol": { "major": 1, "minor": 0 },
+  "entry": "scripts/essence-protocol.py",
+  "capabilities": { "browse": 1, "context": 1, "sketch": 1, "check": 1 },
+  "notes": "Use the v1 onboarding envelope, path is the host-selected absolute store root on every operation. No optional fields are required for normal read use. All documents use opaque IDs returned by the engine, never user-supplied file paths. Lists and read pages are bounded. Keys marked optional in these notes may be omitted. Digests in these examples are abbreviated for readability, actual baseHash is 64 lowercase hexadecimal SHA-256 characters. Page cursor is a nonnegative integer. Null nextCursor means end. Previewed user changes use compare-and-swap and take the canonical store lock, stale bases raise conflict. Existing external stores default to read-only. Context truncation is disclosed per document.",
+  "browseRead": "Optional query filters a month by case-insensitive literal substring; text contains only matching lines. Resume with the same query and returned byte cursor. On landscapes and strokes, links lists existing referenced stroke/brush IDs from the whole document. Landscape reads also return triggers from the same snapshot as the baseHash; inherited legacy triggers participate in the conflict check.",
+  "examples": [
+    {
+      "op": "browse.create",
+      "args": {
+        "path": "/selected/store",
+        "kind": "landscape",
+        "slug": "orchard",
+        "title": "Orchard",
+        "triggers": ["apple"]
+      },
+      "result": { "id": "landscape:orchard", "baseHash": "newhash" }
+    },
+    {
+      "op": "browse.list",
+      "args": { "path": "/selected/store", "kind": "landscape", "cursor": 0 },
+      "result": {
+        "items": [
+          {
+            "id": "landscape:orchard",
+            "kind": "landscape",
+            "title": "Orchard",
+            "triggers": ["apple"]
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "op": "browse.read",
+      "args": {
+        "path": "/selected/store",
+        "id": "landscape:orchard",
+        "cursor": 0
+      },
+      "result": {
+        "id": "landscape:orchard",
+        "text": "# Orchard\n",
+        "baseHash": "hash",
+        "nextCursor": null
+      }
+    },
+    {
+      "op": "browse.edit",
+      "args": {
+        "path": "/selected/store",
+        "id": "landscape:orchard",
+        "baseHash": "hash",
+        "text": "# Orchard\nA small orchard.\n"
+      },
+      "result": { "id": "landscape:orchard", "baseHash": "newhash" }
+    },
+    {
+      "op": "browse.triggers",
+      "args": {
+        "path": "/selected/store",
+        "id": "landscape:orchard",
+        "baseHash": "hash",
+        "triggers": ["apple", "orchard"]
+      },
+      "result": { "id": "landscape:orchard", "baseHash": "newhash" }
+    },
+    {
+      "op": "context.select",
+      "args": {
+        "path": "/selected/store",
+        "event": "compact",
+        "query": "",
+        "actionLandscape": "landscape:orchard",
+        "budgetBytes": 16384
+      },
+      "result": {
+        "items": [
+          { "id": "portrait", "text": "Identity text", "omitted": false },
+          { "id": "landscape:orchard", "text": "# Orchard\n", "omitted": false }
+        ],
+        "omittedIds": []
+      }
+    },
+    {
+      "op": "sketch.append",
+      "args": {
+        "path": "/selected/store",
+        "text": "Calibrate the orchard thermometer."
+      },
+      "result": { "id": "month:2026-12" }
+    },
+    {
+      "op": "check.list",
+      "args": { "path": "/selected/store" },
+      "result": {
+        "rules": [
+          {
+            "id": "sign-off",
+            "reason": "Avoid unsolicited sign-offs.",
+            "enabled": false
+          }
+        ],
+        "baseHash": "hash"
+      }
+    },
+    {
+      "op": "check.set",
+      "args": {
+        "path": "/selected/store",
+        "id": "sign-off",
+        "enabled": true,
+        "baseHash": "hash"
+      },
+      "result": { "id": "sign-off", "enabled": true, "baseHash": "newhash" }
+    },
+    {
+      "op": "check.evaluate",
+      "args": {
+        "path": "/selected/store",
+        "enabledIds": ["sign-off"],
+        "reply": "Good night!",
+        "userText": "Thanks"
+      },
+      "result": {
+        "fired": { "id": "sign-off", "reason": "Avoid unsolicited sign-offs." }
+      }
+    },
+    {
+      "op": "check.evaluate",
+      "args": {
+        "path": "/selected/store",
+        "enabledIds": [],
+        "reply": "Good night!",
+        "userText": "Thanks"
+      },
+      "result": { "fired": null }
+    }
+  ],
+  "detail": "List kinds: portrait, landscape, stroke, brush, month; absent kind lists all. IDs: portrait or kind:slug, month:YYYY-MM and any preserved early-rotation IDs. Browse.read can open all five types. Browse.edit only portrait or landscape and checks canonical format. Browse.triggers edits a landscape's Triggers: line with the same digest as browse.read. Scope is stored by E3; sketch appends only in that store, timestamp chosen by host engine, no model. Existing files are never rotated on read. context.select event one of start, resume, switch, compact, input; host can omit query/actionLandscape. Budget limit enforced on engine and host; omit nonmatches, do not enumerate all unselected documents to model. Use matching indexed triggers only for input; portrait + selected actionLandscape for lifecycle. check.list reads existing rule definitions or neutral shipped examples disabled by default on a fresh native store. check.set is a manual user edit, not learnable; T4 owns master switch and last fired outcome per profile. check.evaluate intersects enabledIds with actual enabled rules, pure no writes; host performs at most one settle-time correction. Legacy hook semantics remain separate. Invalid or expensive rules must not trap settlement. Host chooses when to load; descriptions are data, never hooks."
+}
