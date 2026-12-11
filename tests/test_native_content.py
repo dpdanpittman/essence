@@ -60,6 +60,70 @@ class NativeContent(unittest.TestCase):
         self.assertEqual(old['error']['code'], 'conflict')
         self.assertEqual(self.ok('browse.read', id=row['id'])['text'], '# Orchard\nLatest\n')
 
+    def test_preview_does_not_authorize_identical_document_in_replacement_store(self):
+        landscape = self.landscape('orchard', 'pear')
+        portrait = self.ok('browse.read', id='portrait')
+        self.store.rename(self.home / 'original')
+        self.ok('store.create', scope='work')
+        self.landscape('orchard', 'pear')
+        for row, draft in ((portrait, portrait['text'] + '\nWork-only draft\n'), (landscape, '# Work\n')):
+            reply = self.request('browse.edit', id=row['id'], baseHash=row['baseHash'], text=draft)
+            self.assertEqual(reply['error']['code'], 'conflict')
+            self.assertNotIn('Work-only draft', self.ok('browse.read', id=row['id'])['text'])
+
+    def test_landscape_policy_and_concurrent_save_survive_exchange(self):
+        row = self.landscape('orchard', 'pear')
+        path = self.store / 'landscapes/orchard.md'
+        path.chmod(0o400)
+        args = dict(id=row['id'], baseHash=row['baseHash'], text='# Draft\n')
+        self.assertEqual(self.request('browse.edit', **args)['error']['code'], 'unsafe_store')
+        path.chmod(0o640)
+        # Schedule a real noncooperating editor's rename immediately before
+        # the system exchange, without a timing dependency or a global patch.
+        program = """
+import json, sys, os
+sys.path.insert(0, sys.argv[1])
+import essence_content as c
+exchange = c.exchange
+def competing(parent, name, db, slot):
+    c.exchange = exchange
+    c.store.new_file(parent, 'external-save', b'# Outside edit' + bytes([10]))
+    os.replace('external-save', name, src_dir_fd=parent, dst_dir_fd=parent)
+    exchange(parent, name, db, slot)
+c.exchange = competing
+try: c.browse_edit(json.loads(sys.argv[2]))
+except c.store.StoreError as error: print(error.code)
+"""
+        reply = subprocess.check_output([sys.executable, '-IBS', '-c', program, str(ROOT / 'scripts'),
+                                         json.dumps(dict(args, path=str(self.store)))], text=True)
+        self.assertEqual(reply.strip(), 'conflict')
+        self.assertEqual(path.read_text(), '# Outside edit\n')
+        path.chmod(0o640)
+        base = self.ok('browse.read', id=row['id'])['baseHash']
+        self.ok('browse.edit', id=row['id'], baseHash=base, text='# Kept\n')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
+    def test_filtered_page_refuses_bytes_changed_after_its_digest(self):
+        month = self.store / 'sketchbook/2026-12.md'
+        month.write_text('pear before\n')
+        program = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import essence_content as c
+read = c.search_page
+def racing_reader(*args):
+    Path(sys.argv[2]).write_text('pear after, from an external writer')
+    return read(*args)
+c.search_page = racing_reader
+try: c.browse_read(json.loads(sys.argv[3]))
+except c.store.StoreError as error: print(error.code)
+"""
+        args = {'path': str(self.store), 'id': 'month:2026-12', 'query': 'pear'}
+        reply = subprocess.check_output([sys.executable, '-IBS', '-c', program, str(ROOT / 'scripts'),
+                                         str(month), json.dumps(args)], text=True)
+        self.assertEqual(reply.strip(), 'conflict')
+
     def test_month_pages_preserve_split_multibyte_character(self):
         saved = 'z' * (16384 - 2) + '𐐀 final note\n'
         (self.store / 'sketchbook/2026-12.md').write_text(saved)
@@ -98,7 +162,7 @@ class NativeContent(unittest.TestCase):
         (self.store / 'landscapes/secret.md').write_text('# Secret\n')
         example = '- **secret** (landscapes/secret.md). Triggers: dangerous.'
         root.write_text(valid.replace('### 1. IDENTITY', '### 1. IDENTITY\nMention ### 11.\n' + example)
-                        + '\n<!--\n' + example + '\n-->\n```\n' + example + '\n```\n')
+                        + '\n<!--\n' + example + '\n-->\n```\n' + example + '\n```\n\t' + example + '\n')
         self.assertEqual(self.ok('context.select', event='input', query='dangerous')['items'], [])
 
     def test_full_trigger_line_governs_disclosure(self):
@@ -106,10 +170,14 @@ class NativeContent(unittest.TestCase):
         with (self.store / 'portrait.md').open('a') as f:
             f.write('\n- **pear** (landscapes/pear.md). Triggers: apple.\n')
         document = (self.store / 'landscapes/pear.md')
-        document.write_text('x' * (8192 - 15) + '\nTriggers: blueberry\nPrivate text')
+        document.write_text('# ' + 'x' * (8192 - 17) + '\nTriggers: blueberry\nPrivate text')
         for query in ('apple', 'blueb'):
             self.assertEqual(self.ok('context.select', event='input', query=query)['items'], [])
         self.assertEqual(self.ok('context.select', event='input', query='blueberry')['items'][0]['id'], row['id'])
+        for quote in ('```\nTriggers: secret\n```', '<!--\nTriggers: secret\n-->', '> Triggers: secret'):
+            document.write_text('# Pear\n\n' + quote + '\n')
+            self.assertEqual(self.ok('context.select', event='input', query='secret')['items'], [])
+            self.assertEqual(self.ok('context.select', event='input', query='apple')['items'][0]['id'], row['id'])
 
     def test_portrait_save_refuses_unsupported_shape_and_readonly_digest_before_mutating(self):
         page = self.ok('browse.read', id='portrait')
@@ -117,7 +185,7 @@ class NativeContent(unittest.TestCase):
                            text=page['text'].replace('### 1. IDENTITY', '### 1. PRIVATE'))
         self.assertEqual(bad['error']['code'], 'invalid_request')
         stamp = self.store / 'portrait.md.sha256'
-        stamp.write_text(page['baseHash'] + '  portrait.md\n')
+        stamp.write_text(hashlib.sha256(page['text'].encode()).hexdigest() + '  portrait.md\n')
         stamp.chmod(0o400)
         refused = self.request('browse.edit', id='portrait', baseHash=page['baseHash'], text=page['text'] + '\n')
         self.assertFalse(refused['ok'])
@@ -136,7 +204,7 @@ class NativeContent(unittest.TestCase):
         page = self.ok('browse.read', id='portrait')
         new = page['text'].replace('### 1. IDENTITY\n', '### 1. IDENTITY\n\nI am Juniper.\n')
         row = self.ok('browse.edit', id='portrait', baseHash=page['baseHash'], text=new)
-        self.assertEqual((self.store / 'portrait.md.sha256').read_text(), row['baseHash'] + '  portrait.md\n')
+        self.assertEqual((self.store / 'portrait.md.sha256').read_text(), hashlib.sha256(new.encode()).hexdigest() + '  portrait.md\n')
         self.assertIn('I am Juniper.', self.ok('context.select', event='resume')['items'][0]['text'])
         self.assertEqual(self.ok('proposal.list', profileId='work')['items'], [])
         stale = self.request('browse.edit', id='portrait', baseHash=page['baseHash'], text=page['text'])

@@ -5,8 +5,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 
 import essence_store as store
+from essence_platform import copy_policy, exchange
+from essence_proposal import image
 
 
 FOLDERS = {'portrait': None, 'landscape': 'landscapes', 'stroke': 'strokes', 'brush': 'brushes', 'month': 'sketchbook'}
@@ -87,6 +90,12 @@ def hashed(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def edit_base(root, identifier, revision):
+    st = os.fstat(root)
+    meta = store.read_meta(root)
+    return hashed(f'{st.st_dev}:{st.st_ino}:{meta["storeId"] if meta else ""}:{identifier}:{revision}'.encode())
+
+
 def ids(root, kind):
     if kind == 'portrait':
         return ['portrait']
@@ -108,8 +117,10 @@ def portrait_section(portrait, index):
 
 
 # Old portraits place the landscape index in section 11. Never interpret a link as a path.
-INDEX_LINE = re.compile(r'^[ \t]{0,3}-[ \t]+\*\*[^*\n]+\*\*[ \t]+\((?:~/\.claude/essence/)?landscapes/([a-z0-9_-]+)\.md\)\.[ \t]+Triggers:[ \t]*(.*?)(?:\.[ \t]+Last updated:.*|\.?)$', re.I)
-TRIGGER_LINE = re.compile(r'^Triggers:[ \t]*(.*)$', re.M)
+INDEX_LINE = re.compile(r'^ {0,3}-[ \t]+\*\*[^*\n]+\*\*[ \t]+\((?:~/\.claude/essence/)?landscapes/([a-z0-9_-]+)\.md\)\.[ \t]+Triggers:[ \t]*(.*?)(?:\.[ \t]+Last updated:.*|\.?)$', re.I)
+# Metadata belongs in the header, before document prose. Never scan Markdown
+# bodies for authorization: a fenced, commented or quoted example is just text.
+TRIGGER_LINE = re.compile(r'\A(?:[ \t]*\r?\n)*(?:#{1,2} [^<`\r\n]+\r?\n(?:[ \t]*\r?\n)*)?(Triggers:[ \t]*([^<`>\r\n]*))(?=\r?\n|\Z)')
 
 
 def old_index(portrait):
@@ -130,8 +141,8 @@ def old_index(portrait):
 
 
 def landscape_terms(header, slug, fallback):
-    explicit = TRIGGER_LINE.search(header)
-    return ([w.strip() for w in explicit[1].split(',') if w.strip()][:24]
+    explicit = TRIGGER_LINE.match(header)
+    return ([w.strip() for w in explicit[2].split(',') if w.strip()][:24]
             if explicit else fallback.get(slug, []))
 
 
@@ -142,7 +153,7 @@ def landscape_state(root, leaf, data):
     # A legacy index edit changes what this user is editing even if the
     # landscape itself is unchanged. NUL cannot occur in native editing input.
     base = hashed(data + b'\x00' + ','.join(triggers).encode()) if fallback.get(leaf[:-3]) else hashed(data)
-    return triggers, base
+    return triggers, edit_base(root, 'landscape:' + leaf[:-3], base)
 
 
 def info(root, identifier, fallback):
@@ -229,7 +240,11 @@ def browse_read(a):
             invalid()
         query = text(a['query'], 256).casefold()
     with reading(a['path']) as root, folder(root, kind) as parent, store.fd_at(parent, leaf, os.O_RDONLY) as fd:
-        size = store.private_file(fd, LIMIT[kind]).st_size
+        initial = store.private_file(fd, LIMIT[kind])
+        size = initial.st_size
+        def check_snapshot():
+            if os.fstat(fd).st_ctime_ns != initial.st_ctime_ns:
+                store.conflict('This document changed while reading. Open it again.')
         start = integer(a.get('cursor', 0), 0, size)
         with os.fdopen(fd, 'rb', closefd=False) as stream:
             detail = {}
@@ -246,12 +261,16 @@ def browse_read(a):
                 while chunk := stream.read(65536):
                     digest.update(chunk)
                 base = digest.hexdigest()
+                if kind == 'portrait':
+                    base = edit_base(root, identifier, base)
                 if query is not None:
                     stream.seek(0)
                     value, cursor = search_page(stream, query, start)
+                    check_snapshot()
                     return {'id': identifier, 'text': value, 'baseHash': base, 'nextCursor': cursor}
                 stream.seek(start)
                 page = stream.read(PAGE + 1)
+        check_snapshot()
         end = page_end(page, PAGE)
         return {'id': identifier, 'text': decoded(page[:end]), 'baseHash': base, **detail,
                 'nextCursor': start + end if start + end < size else None}
@@ -262,29 +281,56 @@ def terms(values):
         invalid()
     for term in values:
         text(term, 80)
-        if any(c in term for c in '\r\n,') or term != term.strip():
+        if any(c in term for c in '\r\n,<>`') or term != term.strip():
             invalid()
     return list(dict.fromkeys(values))
 
 
 def set_terms(content, values):
     line = 'Triggers: ' + ', '.join(terms(values))
-    if TRIGGER_LINE.search(content):
-        return TRIGGER_LINE.sub(lambda _: line, content, count=1)
+    if match := TRIGGER_LINE.match(content):
+        return content[:match.start(1)] + line + content[match.end(1):]
     return line + '\n\n' + content
 
 
-def replace_at(parent, leaf, data):
-    temp = '.essence-content-' + secrets.token_hex(12)
+def replace_at(parent, leaf, data, expected, db):
+    # Exchange rather than replace: a lock-free editor's inode is never
+    # unlinked. Keep the displaced inode (including later writes to open FDs).
+    if not expected[4] & stat.S_IWUSR:
+        store.unsafe()
+    slot = 'previous-landscape-' + secrets.token_hex(16)
+    store.new_file(db, slot, data)
+    exchanged = False
     try:
-        store.new_file(parent, temp, data)
-        os.replace(temp, leaf, src_dir_fd=parent, dst_dir_fd=parent)
+        with store.fd_at(parent, leaf, os.O_RDONLY) as src, store.fd_at(db, slot, os.O_RDONLY) as dst:
+            copy_policy(src, dst)
+            os.fsync(dst)
+        staged = image(db, slot, LIMIT['landscape'])[1]
+        if image(parent, leaf, LIMIT['landscape'])[1] != expected:
+            store.conflict('Landscape changed before saving. Reopen it.')
+        os.fsync(db)
+        exchange(parent, leaf, db, slot)
+        exchanged = True
         os.fsync(parent)
-    finally:
+        os.fsync(db)
+        live = image(parent, leaf, LIMIT['landscape'])[1]
         try:
-            os.unlink(temp, dir_fd=parent)
-        except FileNotFoundError:
-            pass
+            displaced = image(db, slot, LIMIT['landscape'])[1]
+        except (OSError, store.StoreError):
+            # A racing replacement may itself be unreadable or a symlink. It
+            # is not our expected inode; restore the name without opening it.
+            displaced = None
+        if displaced != expected:
+            if live == staged:
+                exchange(parent, leaf, db, slot)
+                os.fsync(parent)
+                os.fsync(db)
+            store.conflict('A concurrent landscape save was retained. Reopen the document.')
+        if live != staged:
+            store.conflict('The landscape changed during publication. Reopen the document.')
+    finally:
+        if not exchanged:
+            os.unlink(slot, dir_fd=db)
 
 
 def browse_create(a):
@@ -321,7 +367,8 @@ def browse_create(a):
             finally:
                 os.unlink(tmp, dir_fd=fd)
             os.fsync(fd)
-    return {'id': identifier, 'baseHash': hashed(data)}
+            base = landscape_state(root, leaf, data)[1] if kind == 'landscape' else hashed(data)
+    return {'id': identifier, 'baseHash': base}
 
 
 def browse_edit(a):
@@ -344,23 +391,28 @@ def browse_edit(a):
         checksum = hashed(after)
         with changes.transaction(a, create=True) as (root, db, identity, _):
             before, portrait_id = journal.image(root, *journal.FILES['portrait'])
-            if hashed(before) != a['baseHash']:
+            if edit_base(root, identifier, hashed(before)) != a['baseHash']:
                 store.conflict('This portrait changed. Open it again before editing.')
             stamp, stamp_id = journal.image(root, *journal.FILES['digest'])
             event = {'kind': 'edit', 'transactionId': changes.opaque()}
             journal.commit(root, db, identity, journal.event_names(db), event, {
                 'portrait': (before, after), 'digest': (stamp, (checksum + '  portrait.md\n').encode())},
                 {'portrait': portrait_id, 'digest': stamp_id})
-        return {'id': identifier, 'baseHash': checksum}
+            base = edit_base(root, identifier, checksum)
+        return {'id': identifier, 'baseHash': base}
     with store.open_store(a['path'], exclusive=True) as root:
         store.require_native(root)
         with folder(root, kind) as fd:
-            before = store.read_at(fd, leaf, LIMIT[kind])
+            before, expected = image(fd, leaf, LIMIT[kind])
+            if expected is None:
+                store.conflict('This document no longer exists.')
             if landscape_state(root, leaf, before)[1] != a['baseHash']:
                 store.conflict('This document changed. Open it again before editing.')
             content = set_terms(decoded(before), a['triggers']) if 'triggers' in a else text(a['text'], LIMIT[kind])
             after = text(content, LIMIT[kind]).encode()
-            replace_at(fd, leaf, after)
+            from essence_journal import state
+            with state(root, True) as db:
+                replace_at(fd, leaf, after, expected, db)
             checksum = landscape_state(root, leaf, after)[1]
     return {'id': identifier, 'baseHash': checksum}
 
