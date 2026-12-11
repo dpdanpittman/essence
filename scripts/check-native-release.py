@@ -55,7 +55,9 @@ def check(package, version):
         prepared = call('proposal.prepare', **args)
         args.pop('messages')
         change = fixture['modelOutput']
-        change['edits'][0]['baseHash'] = json.loads(prepared['prompt'])['targets'][0]['baseHash']
+        prompt = json.loads(prepared['prompt'])
+        change['requestHash'] = prompt['requestHash']
+        change['edits'][0]['baseHash'] = prompt['targets'][0]['baseHash']
         proposal = call('proposal.record', **args, snapshotId=prepared['snapshotId'], output=json.dumps(change))
         review = call('proposal.review', proposalId=proposal['proposalId'])
         require(review['status'] == 'pending' and review['changes'][0]['after'] == '- ' + change['edits'][0]['append'],
