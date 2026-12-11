@@ -93,6 +93,20 @@ class NativeStore(unittest.TestCase):
                     expected['result']['migrationId'] = migration
                 self.assertEqual(actual, expected)
 
+    def test_sketch_and_check_over_isolated_wire(self):
+        self.call('store.create', scope='work')
+        month = self.call('sketch.append', text='Plant peas.')['result']['id']
+        self.assertRegex(month, r'^month:[0-9]{4}-[0-9]{2}$')
+        self.assertIn(' Plant peas.\n', (self.root / 'sketchbook' / (month[6:] + '.md')).read_text())
+        listed = self.call('check.list')['result']
+        example = next(r for r in listed['rules'] if r['id'] == 'sign-off')['examples'][0]
+        self.call('check.set', id='sign-off', enabled=True, baseHash=listed['baseHash'])
+        args = {'reply': example, 'userText': 'Thanks.'}
+        fired = self.call('check.evaluate', enabledIds=['sign-off'], **args)['result']['fired']
+        self.assertEqual(fired['id'], 'sign-off')
+        self.assertIn('Good night', fired['reason'])
+        self.assertEqual({'fired': None}, self.call('check.evaluate', enabledIds=[], **args)['result'])
+
     def test_handshake_never_discovers_store_or_cwd_module(self):
         poison = self.home / 'essence_store.py'
         poison.write_text('raise RuntimeError("workspace was imported")')
