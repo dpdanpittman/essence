@@ -6,7 +6,9 @@ One extension connects OMP to the unchanged Essence hooks. It reads Claude Code'
 
 Trailcam 1.0.2 looks for `@thesiclab/essence@3.7.0` alongside its own package. It runs `bash install.sh --harness trailcam --bundled-adapter` from that companion. It does not need a second extension. Setup uses `~/.trailcam/`, not Claude Code settings. Repeat setup preserves edited scripts, settings, portrait and sketches. `TRAILCAM_NO_ESSENCE=1` disables this integration without deleting files.
 
-This legacy mode needs Linux, Python 3, Bash and the tools used by the hooks. Trailcam 1.0.2 lacks the local-read restriction needed for automatic synthesis. The hook refuses to send a transcript to an unsupported runner; it does not fall back to Claude.
+This legacy mode needs Linux, Python 3.9 or newer, Bash and the tools used by the hooks. Automatic synthesis is disabled. Setup disconnects `PreCompact` and `SessionEnd` and keeps previously configured entries under `disabledSynthesisHooks`. No runner setting enables synthesis. This does not change Claude Code's separate installation.
+
+`PI_CONFIG_DIR` can be absolute or relative to your home. Bundled memory must stay inside its `essence/` folder. Use the installed `scripts/note` and `scripts/sketchbook-rotate` commands for this store. They use the time zone saved by `--tz`, even outside a hook.
 
 ## Install
 

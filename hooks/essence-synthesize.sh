@@ -28,6 +28,12 @@
 # Gone since v3: observations.jsonl and the two hooks that wrote it.
 # =============================================================================
 set -euo pipefail
+# This implementation is for Claude Code only. Never reinterpret a saved
+# runner (including an explicitly empty one) as consent to use Claude.
+if [[ "${ESSENCE_SYNTH_RUNNER-claude}" != claude ]]; then
+  echo 'Essence: unsupported synthesis runner; no synthesis sent.' >&2
+  exit 4
+fi
 
 REAL_DIR="${ESSENCE_DIR:-$HOME/.claude/essence}"
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,27 +60,6 @@ fi
 if [ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ]; then
   echo "Essence: no transcript to read; nothing to synthesize." >&2; exit 3
 fi
-
-# A bundled install must not fall back to Claude or send a slice to a CLI
-# without the legacy tool restrictions. Check before creating any run state.
-case "${ESSENCE_SYNTH_RUNNER:-claude}" in
-  claude) ;;
-  trailcam)
-    args=(--print --no-session --no-extensions --no-tools --local-files-only --tools read,edit)
-    if [[ -n "${ESSENCE_MODEL:-}" ]]; then args+=(--model "$ESSENCE_MODEL"); fi
-    runner=$(type -P trailcam) && [[ "$runner" == /* ]] || { echo 'Essence: no installed Trailcam runner.' >&2; exit 4; }
-    help=$(NO_COLOR=1 LC_ALL=C "$runner" --help </dev/null) || exit 4
-    for flag in "${args[@]}"; do
-      [[ "$flag" == --* ]] || continue
-      grep -Eq "^[[:space:]]+(-[[:alnum:]], +)?$flag([[:space:]=,<>]|$)" <<< "$help" || {
-        echo "Essence: Trailcam lacks $flag; no synthesis sent." >&2; exit 4;
-      }
-    done
-    grep -Eiq '^[[:space:]]+--no-tools[[:space:]]+.*only .*--tools' <<< "$help" || {
-      echo 'Essence: Trailcam does not advertise a strict tool allowlist; no synthesis sent.' >&2; exit 4;
-    };;
-  *) echo 'Essence: unsupported synthesis runner.' >&2; exit 4;;
-esac
 
 ESSENCE_DIR="$REAL_DIR"
 if [ "$DRY" = 1 ]; then
@@ -269,12 +254,8 @@ supervise() {
   echo "$BASHPID" > "$LOCK"                 # the lock now belongs to this supervisor, which outlives the hook
   # --setting-sources project,local: the agent runs WITHOUT the user's hooks. With them, the formatter hook
   # rewrote every *quote* in the portrait to _quote_ after the first Edit (seen in a dry run).
-  if [[ "${ESSENCE_SYNTH_RUNNER:-claude}" == trailcam ]]; then
-    (cd "$ESSENCE_DIR" && "$runner" "${args[@]}" <<< "$PROMPT") >> "$LOG" 2>&1 || rc=$?
-  else
-    ( cd "$ESSENCE_DIR" && claude -p --model "$MODEL" --setting-sources project,local --allowedTools "Read Edit" \
-        --permission-mode bypassPermissions --no-session-persistence "$PROMPT" ) >> "$LOG" 2>&1 < /dev/null || rc=$?
-  fi
+  ( cd "$ESSENCE_DIR" && claude -p --model "$MODEL" --setting-sources project,local --allowedTools "Read Edit" \
+      --permission-mode bypassPermissions --no-session-persistence "$PROMPT" ) >> "$LOG" 2>&1 < /dev/null || rc=$?
   heads="$(grep -E '^### [0-9]+\. ' "$PORTRAIT" | sed -E 's/^### ([0-9]+)\..*/\1/' | tr '\n' ' ')"
   after=$(stat -c %s "$PORTRAIT" 2>/dev/null || echo 0)
   if [ "$heads" != "1 2 3 4 5 6 7 8 9 10 11 " ]; then verdict="bad headings ($heads)"

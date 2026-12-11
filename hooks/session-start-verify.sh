@@ -126,9 +126,10 @@ if [ -e "$SKETCH_FILE" ]; then
     *)   SCOPE_TEXT="work only; never a secret" ;;
   esac
   SKETCH_BYTES=$(wc -c < "$SKETCH_FILE" 2>/dev/null | tr -d ' ')
+  printf -v NOTE_COMMAND '%q' "$(dirname -- "${BASH_SOURCE[0]}")/note"
   cat <<EOF
 
 > 📓 **Sketchbook**: \`${SKETCH_FILE/#"$HOME"/\~}\` (${SKETCH_BYTES:-0} bytes). Never read it whole. Read its OPEN ITEMS page (the top), the newest IN FLIGHT block, the newest WORK LIST block and the last 150 lines. Find anything else with grep.
-> Write to it only with \`note "<text>"\` (the clock stamps it), append only. Scope: ${SCOPE_TEXT}.
+> Write to it only with \`${NOTE_COMMAND} "<text>"\` (the clock stamps it), append only. Scope: ${SCOPE_TEXT}.
 EOF
 fi
