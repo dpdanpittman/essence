@@ -28,6 +28,10 @@ The native runtime requires Python 3, descriptor-relative file operations, direc
 
 With `synthesis: 1`, the companion can [prepare and validate proposals](contracts/v1/synthesis.json) without a provider, network access or tools. Preparation quotes the selected conversation and portrait excerpts. The caller can preview those exact strings before sending them to its chosen provider. A proposal can append plain observations to eligible portrait sections only. It cannot change identity, permissions, check rules or destinations. Validation is read-only and refuses a stale snapshot.
 
+With `proposal: 1` and `history: 1`, record a validated result before asking for approval. Review shows each proposed bullet and its reason. Approval checks the original snapshot again. Rejection records the range separately; only an explicit retry can revisit it. Approving an empty result processes its range without changing a document. `history.previewUndo` shows the reverse changes. Undo refuses to overwrite a later edit and does not make the source eligible again.
+
+The store keeps its journal, preimages and decisions under `.essence-state`, private to the owner. Back up that directory with the portrait and digest. Native writers share the store lock; unrelated editors do not. If a write stops before commit, the next review or `proposal.recover` restores the preimages. Read-only inspection reports the interruption without changing the store. If recovery finds a later user edit, it stops instead of replacing it.
+
 ## What it is
 
 Each new session of a coding agent starts as a stranger. Essence closes that gap with four kinds of files that live on the owner's machine, in `~/.claude/essence/`:

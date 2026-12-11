@@ -12,9 +12,10 @@ sys.dont_write_bytecode = True
 sys.path.append(str(SCRIPTS))
 import essence_store as store
 import essence_proposal as proposal
+import essence_changes as changes
 
 LIMIT = 1024 * 1024
-CAPABILITIES = {'store': 1, **proposal.CAPABILITIES}
+CAPABILITIES = {'store': 1, **proposal.CAPABILITIES, **changes.CAPABILITIES}
 
 
 def describe(args):
@@ -40,6 +41,7 @@ OPERATIONS = {
     'store.migrate': store.migrate,
     'store.undoMigration': store.undo,
     **proposal.OPERATIONS,
+    **changes.OPERATIONS,
 }
 FIELDS = {'describe': set(), 'store.inspect': {'path'}, 'store.create': {'path', 'scope'},
           'store.migrate': {'path', 'fromFormat'}, 'store.undoMigration': {'path', 'migrationId'}}

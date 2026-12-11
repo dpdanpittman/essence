@@ -105,12 +105,27 @@ def lock(fd, exclusive):
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+STATE = '.essence-state'
+PENDING = 'pending.json'
+
+
+def check_interrupted(root):
+    try:
+        with fd_at(root, STATE, os.O_RDONLY | os.O_DIRECTORY) as state:
+            os.stat(PENDING, dir_fd=state, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    conflict('A document transaction was interrupted. Use proposal.recover before reading this store.')
+
+
 @contextmanager
-def open_store(path, exclusive=False):
+def open_store(path, exclusive=False, allow_interrupted=False):
     runtime()
     with directory(parts(path)) as root:
         check_owned(os.fstat(root))
         with lock(root, exclusive):
+            if not allow_interrupted:
+                check_interrupted(root)
             yield root
 
 
