@@ -39,9 +39,13 @@ def check(package, version):
         landscape = call('browse.create', kind='landscape', slug='orchard', title='Orchard', triggers=['pear'])
         items = call('context.select', event='input', query='pear')['items']
         require([item['id'] for item in items] == [landscape['id']], 'triggered memory not selected')
+        call('sketch.append', text='Unrelated orchard note.')
         note = call('sketch.append', text='Packed companion note.')
-        require('Packed companion note.' in call('browse.read', id=note['id'], query='companion')['text'],
-                'sketch append and month search disagree')
+        hit = call('browse.read', id=note['id'], query='companion')['text']
+        require('Packed companion note.' in hit and 'Unrelated orchard note.' not in hit,
+                'month search did not filter the appended notes')
+        require(not call('browse.read', id=note['id'], query='no-such-sketch-marker')['text'],
+                'absent search term returned sketch text')
         rules = call('check.list')
         rule = next(rule for rule in rules['rules'] if rule['id'] == 'sign-off')
         require(not rule['enabled'], 'fresh native rules must be off')
