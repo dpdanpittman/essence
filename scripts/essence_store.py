@@ -112,6 +112,9 @@ PENDING = 'pending.json'
 def check_interrupted(root):
     try:
         with fd_at(root, STATE, os.O_RDONLY | os.O_DIRECTORY) as state:
+            private = os.fstat(state)
+            if private.st_uid != os.getuid() or private.st_mode & 0o077:
+                unsafe()
             os.stat(PENDING, dir_fd=state, follow_symlinks=False)
     except FileNotFoundError:
         return
@@ -276,7 +279,15 @@ def inspect_fd(root, path=None):
         conflict('Creation was interrupted. Choose a new destination and keep this directory for inspection.')
     if journal(names):
         conflict('Migration was interrupted. Resume the explicit migration.')
-    docs, _ = inventory(root, path=path)
+    # History has an independent lifetime and must not consume the document inventory quota.
+    if meta and STATE in names:
+        with fd_at(root, STATE, os.O_RDONLY | os.O_DIRECTORY) as state, os.scandir(state) as entries:
+            for entry in entries:
+                st = entry.stat(follow_symlinks=False)
+                check_owned(st)
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    unsafe()
+    docs, _ = inventory(root, skip=STATE if meta else None, path=path)
     if not docs['portrait']:
         if not names:
             return result('empty', docs)
@@ -364,6 +375,8 @@ def migrate(args):
         names = names_at(root)
         if meta or INIT in names:
             conflict('Store is not a legacy migration candidate.')
+        if STATE in names:
+            conflict('This legacy store already uses the native transaction directory name.')
         stage = journal(names)
         docs, digest = inventory(root, digest=True, skip=stage, path=args['path'])
         if not docs['portrait']:

@@ -55,10 +55,13 @@ class History:
         record = self.latest.get(interval(source))
         if record is not None and record['source'] == source:
             return record['status'], record
+        key = stream(source)
+        boundaries = (source['firstId'], source['lastId'])
         for row in self.latest.values():
             other = row['source']
-            if (stream(other) == stream(source) and source['start'] <= other['end']
-                    and source['end'] >= other['start']):
+            if stream(other) == key and (
+                    (source['start'] <= other['end'] and source['end'] >= other['start'])
+                    or other['firstId'] in boundaries or other['lastId'] in boundaries):
                 return 'overlap', None
         return 'unseen', None
 

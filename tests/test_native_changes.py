@@ -87,6 +87,8 @@ class Changes(unittest.TestCase):
         self.assertEqual(self.call('proposal.record', **overlap)['error']['code'], 'conflict')
         moved = dict(first['source'], firstId='forged')
         self.assertEqual(self.ok('proposal.status', source=moved)['status'], 'overlap')
+        shifted = dict(first['source'], start=30, end=32)
+        self.assertEqual(self.ok('proposal.status', source=shifted)['status'], 'overlap')
         later = self.stage_args(10, 10, empty=True)
         self.ok('proposal.approve', proposalId=self.record(**later))
         self.assertEqual(self.ok('proposal.cursors', **self.key),
@@ -177,3 +179,9 @@ runpy.run_path(sys.argv[3],run_name='__main__')'''
         seen = self.doc.read_bytes()
         self.assertEqual(self.call('proposal.recover')['error']['code'], 'unsafe_store')
         self.assertEqual(self.doc.read_bytes(), seen)
+
+    def test_private_state_does_not_hide_unsafe_links_from_inspection(self):
+        self.record(**self.stage_args(1))
+        state = self.root/'.essence-state'
+        (state/'not-a-document').symlink_to(self.doc)
+        self.assertEqual(self.call('store.inspect')['error']['code'], 'unsafe_store')
