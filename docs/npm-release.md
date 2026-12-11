@@ -1,6 +1,6 @@
 # Publish the Essence companion
 
-Only a published, stable GitHub release from `main` publishes to npm. The workflow checks the exact packed files and installs them in a blank home. A separate job publishes those same bytes. There is no npm token in the repository or workflow.
+A maintainer starts the release workflow on `main` for a published stable GitHub release. It checks the exact packed files against the tagged Git tree and installs them in a blank home. A separate job publishes those same bytes. There is no npm token in the repository or workflow.
 
 ## First package only
 
@@ -15,8 +15,12 @@ git archive HEAD | tar -x -C "$stage_dir"
 
 npm creates the package record. The staged candidate is not the public 3.7.0 release. In [the package settings](https://www.npmjs.com/package/@thesiclab/essence/access), add a [trusted publisher](https://docs.npmjs.com/trusted-publishers/): GitHub Actions, organization `thesiclab`, repository `essence`, workflow filename `essence-npm-release.yml`, environment `npm-release`. Allow direct `npm publish`; management of dist-tags is not required. Use the matching GitHub environment with a maintainer approval rule. Create the npm connection when ready to release: npm requires the first successful trusted publication within two days.
 
+Before connecting npm, configure the GitHub `npm-release` environment to allow deployments **only from the branch `main`**, not tags or any other branch, and require independent maintainer approval. Protect `main` and release tags against unauthorized writes, replacement and deletion. The npm trust identity is a workflow name and environment, not a particular Git commit: the external environment branch restriction must not be replaced by a check inside the workflow.
+
 ## Release
 
-After the packaging and publishing PRs are merged and their checks pass, create a [GitHub release](https://github.com/thesiclab/essence/releases/new) for the reviewed commit. Use the tag `v` followed by the exact root manifest version. Do not mark a stable release as a prerelease. Approve the `npm-release` job. No local `npm publish` is needed.
+After the packaging and publishing PRs are merged and their checks pass, create a [GitHub release](https://github.com/thesiclab/essence/releases/new) for the reviewed commit. Use the tag `v` followed by the exact root manifest version. Do not mark the stable release as a prerelease. Run `gh workflow run essence-npm-release.yml -R thesiclab/essence --ref main -f tag=v3.7.0` (substitute the new version for later releases). Approve the `npm-release` job for the run on `main`. No local `npm publish` is needed.
+
+Run the workflow while the release tag is the current tip of protected `main`. The attested workflow commit must be the commit being packed; the workflow refuses an older tag rather than publishing misleading provenance.
 
 For 3.7.0, verify `npm view @thesiclab/essence@3.7.0 version dist.integrity dist.attestations` and the provenance link on the [package page](https://www.npmjs.com/package/@thesiclab/essence). Repeat Trailcam's [reported clean install](https://github.com/thesiclab/trailcam/issues/83) in a disposable home with an empty package cache. Confirm the package exists beside Trailcam and the installer reports no 404. A successful CI run alone is not registry evidence.

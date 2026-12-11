@@ -1,15 +1,19 @@
 name: Publish Essence to npm
 
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag (vX.Y.Z)
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   archive:
-    if: ${{ !github.event.release.prerelease }}
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
       digest: ${{ steps.check.outputs.digest }}
@@ -18,25 +22,37 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Select a published stable release on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" == false ]]
+          target=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          test "$target" = "$GITHUB_SHA"  # provenance must identify the packed source
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
       - name: Pack the release and install it in a blank home
         id: check
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
           mkdir "$RUNNER_TEMP/pack"
           npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP/pack"
           mv "$RUNNER_TEMP"/pack/*.tgz "$RUNNER_TEMP/essence.tgz"
-          python3 -I scripts/check-release.py "$RUNNER_TEMP/essence.tgz" "$GITHUB_REF_NAME"
-          printf 'digest=%s\n' "$(sha256sum "$RUNNER_TEMP/essence.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          digest=$(sha256sum "$RUNNER_TEMP/essence.tgz" | cut -d' ' -f1)
+          python3 -I scripts/check-release.py "$RUNNER_TEMP/essence.tgz" "$TAG"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/essence.tgz" | sha256sum --check --strict
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: essence-package
           path: ${{ runner.temp }}/essence.tgz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
   publish:
     needs: archive
     runs-on: ubuntu-24.04
