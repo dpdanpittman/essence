@@ -70,7 +70,11 @@ def _settings(root):
             store.unsafe()
         active = enabled.get(key, rule.get('enabled', default)) is True
         reason = rule.get('reason') or "Your reply broke the rule '{id}' ({hit}). Own it in one line and correct it."
-        rules[key] = (rule, {'id': key, 'enabled': active, 'reason': reason})
+        public = {'id': key, 'enabled': active, 'reason': reason}
+        examples = rule.get('examples')
+        if isinstance(examples, list):
+            public['examples'] = [s for s in examples[:4] if _text(s, 256)]
+        rules[key] = (rule, public)
     # Definition and switch changes both invalidate an open editor, including
     # installing the example file verbatim (different native default).
     digest = hashlib.sha256(bytes([default]) + hashlib.sha256(definitions).digest() + states).hexdigest()

@@ -36,8 +36,8 @@ def _current(book, path):
 
 def _publish(book, dest, make_temp):
     temp = '.sketch-' + uuid.uuid4().hex
-    make_temp(temp)
     try:
+        make_temp(temp)
         os.replace(temp, dest, src_dir_fd=book, dst_dir_fd=book)
         os.fsync(book)
     finally:
@@ -50,6 +50,7 @@ def _publish(book, dest, make_temp):
 def _append(book, path, meta, text, now, fmt):
     month = now.strftime('%Y-%m')
     current = _current(book, path)
+    entry = f"- {fmt['stamp'](now)} {text}\n".encode('utf-8')
     latest = max((n[:-3] for n in store.names_at(book) if store.MONTH.fullmatch(n)), default='')
     if latest[:7] > month:
         store.conflict('A newer sketch month already exists. Check the system clock.')
@@ -67,12 +68,15 @@ def _append(book, path, meta, text, now, fmt):
             page, _ = fmt['open_items_page'](lines, now, source, month, scope)
         else:
             page = fmt['empty_month'](month, now)
-        _publish(book, dest, lambda tmp: store.new_file(book, tmp, page.encode('utf-8')))
+        content = page.encode('utf-8')
+        if len(content) + len(entry) > MONTH_LIMIT:
+            store.conflict('Carried blocks leave no room for a note. Review the source month.')
+        _publish(book, dest, lambda tmp: store.new_file(book, tmp, content))
 
     with store.fd_at(book, dest, os.O_RDWR | os.O_APPEND) as fd:
         size = store.private_file(fd, MONTH_LIMIT).st_size
-        prefix = b'\n' if size and os.pread(fd, 1, size - 1) != b'\n' else b''
-        entry = prefix + f"- {fmt['stamp'](now)} {text}\n".encode('utf-8')
+        if size and os.pread(fd, 1, size - 1) != b'\n':
+            entry = b'\n' + entry
         if size + len(entry) > MONTH_LIMIT:
             raise store.StoreError('conflict', 'Rotate this full month before appending another note.')
         if current and current != dest:

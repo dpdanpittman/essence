@@ -92,6 +92,8 @@ class SketchChecks(unittest.TestCase):
         self.assertIsNone(self.evaluate(['sign-off']))
         switch = dict(self.args, id='sign-off', enabled=True, baseHash=initial['baseHash'])
         active = checks.set_rule(switch)
+        sample = next(rule for rule in initial['rules'] if rule['id'] == 'sign-off')['examples'][0]
+        self.assertEqual('sign-off', self.evaluate(['sign-off'], reply=sample)['id'])
         with self.assertRaises(store.StoreError) as err:
             checks.set_rule(dict(switch, enabled=False))
         self.assertEqual('conflict', err.exception.code)
