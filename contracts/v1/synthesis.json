@@ -1,0 +1,128 @@
+{
+  "protocol": {
+    "major": 1,
+    "minor": 0
+  },
+  "notes": "Substitute $STORE with a caller-owned native store, $SNAPSHOT with the returned snapshotId, $REQUEST with the requestHash in the JSON prompt and $BASE with its selected target baseHash. Treat all tokens as opaque. $SYSTEM and $PROMPT are the exact synthesis strings, $PROPOSAL the returned proposalId. Omitted targets select portrait/communication and portrait/lessons. Always echo requestHash, even for empty edits.",
+  "limits": {
+    "messages": 128,
+    "messagesJsonBytes": 24576,
+    "messageTextBytes": 16384,
+    "identifierBytes": 256,
+    "systemAndPromptBytes": 65536,
+    "outputBytes": 32768
+  },
+  "modelOutput": {
+    "schemaVersion": 1,
+    "requestHash": "$REQUEST",
+    "edits": [
+      {
+        "documentId": "portrait",
+        "sectionId": "communication",
+        "baseHash": "$BASE",
+        "append": "The person prefers short summaries.",
+        "reason": "The person asked for shorter summaries."
+      }
+    ]
+  },
+  "fixtures": [
+    {
+      "request": {
+        "v": 1,
+        "id": "prepare",
+        "op": "proposal.prepare",
+        "args": {
+          "path": "$STORE",
+          "source": {
+            "profileId": "demo",
+            "sessionId": "one",
+            "branchId": "main",
+            "firstId": "a",
+            "lastId": "a",
+            "start": 0,
+            "end": 0
+          },
+          "model": {
+            "provider": "fixture",
+            "id": "example"
+          },
+          "messages": [
+            {
+              "role": "user",
+              "text": "I prefer short summaries."
+            }
+          ]
+        }
+      },
+      "response": {
+        "v": 1,
+        "id": "prepare",
+        "ok": true,
+        "result": {
+          "snapshotId": "$SNAPSHOT",
+          "system": "$SYSTEM",
+          "prompt": "$PROMPT"
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "empty",
+        "op": "proposal.validate",
+        "args": {
+          "path": "$STORE",
+          "source": {
+            "profileId": "demo",
+            "sessionId": "one",
+            "branchId": "main",
+            "firstId": "a",
+            "lastId": "a",
+            "start": 0,
+            "end": 0
+          },
+          "model": {
+            "provider": "fixture",
+            "id": "example"
+          },
+          "snapshotId": "$SNAPSHOT",
+          "output": "{\"schemaVersion\":1,\"requestHash\":\"$REQUEST\",\"edits\":[]}"
+        }
+      },
+      "response": {
+        "v": 1,
+        "id": "empty",
+        "ok": true,
+        "result": {
+          "edits": []
+        }
+      }
+    },
+    {
+      "request": {
+        "v": 1,
+        "id": "bad",
+        "op": "proposal.validate",
+        "args": {
+          "path": "$STORE",
+          "source": {
+            "profileId": "demo",
+            "sessionId": "one",
+            "branchId": "main",
+            "firstId": "a",
+            "lastId": "a",
+            "start": 0,
+            "end": 0
+          },
+          "model": {
+            "provider": "fixture",
+            "id": "example"
+          },
+          "snapshotId": "$SNAPSHOT",
+          "output": "{\"schemaVersion\":1,\"requestHash\":\"$REQUEST\",\"edits\":[],\"path\":\"private\"}"
+        }
+      },
+      "expectedErrorCode": "invalid_request"
+    }
+  ]
+}
