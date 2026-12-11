@@ -37,9 +37,11 @@ class Changes(unittest.TestCase):
         model = dict(provider='fixture', id='example')
         prepared = self.ok('proposal.prepare', source=source, model=model,
                            messages=[dict(role='user', text='Short notes please.')])
-        edit = dict(protocol.WIRE['modelOutput']['edits'][0], baseHash=json.loads(prepared['prompt'])['targets'][0]['baseHash'])
+        prompt = json.loads(prepared['prompt'])
+        edit = dict(protocol.WIRE['modelOutput']['edits'][0], baseHash=prompt['targets'][0]['baseHash'])
         return dict(source=source, model=model, snapshotId=prepared['snapshotId'],
-                    output=json.dumps({'schemaVersion': 1, 'edits': [] if empty else [edit]}))
+                    output=json.dumps({'schemaVersion': 1, 'requestHash': prompt['requestHash'],
+                                       'edits': [] if empty else [edit]}))
 
     def record(self, **args):
         return self.ok('proposal.record', **args)['proposalId']
@@ -131,7 +133,7 @@ else:
     journal.swap = stop
 runpy.run_path(sys.argv[3],run_name='__main__')'''
         request = {'v':1, 'id':'crash', 'op':op, 'args':dict(path=str(self.root), **args)}
-        proc = subprocess.run([sys.executable, '-IB', '-c', program, str(protocol.ENTRY.parent), point, str(protocol.ENTRY)],
+        proc = subprocess.run([sys.executable, '-IBS', '-c', program, str(protocol.ENTRY.parent), point, str(protocol.ENTRY)],
                               input=json.dumps(request), capture_output=True, text=True, timeout=5)
         self.assertEqual(proc.returncode, 42, proc.stderr)
 

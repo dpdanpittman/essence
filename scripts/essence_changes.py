@@ -116,7 +116,7 @@ def record(args):
             return result(existing)
         snapshot, edits, _ = proposal.validated(root, args)
         event = dict(kind='record', proposalId=opaque(), model=args['model'], source=args['source'],
-                     snapshotId=snapshot.id, targets=list(targets), edits=edits)
+                     snapshotId=snapshot.id, requestHash=snapshot.request_hash, targets=list(targets), edits=edits)
         with (nullcontext(db) if db is not None else journal.state(root, True)) as dest:
             journal.commit(root, dest, identity, history.names, event, {})
         return {'proposalId': event['proposalId'], 'status': 'pending'}
@@ -162,7 +162,8 @@ def decide(args, kind):
         files = {}
         if kind == 'approve':
             validate_args = dict(source=r['source'], model=r['model'], snapshotId=r['snapshotId'],
-                                 output=json.dumps({'schemaVersion': 1, 'edits': r['edits']}, ensure_ascii=False),
+                                 output=json.dumps({'schemaVersion': 1, 'requestHash': r['requestHash'],
+                                                    'edits': r['edits']}, ensure_ascii=False),
                                  targets=[{'documentId': 'portrait', 'sectionId': t} for t in r['targets']])
             snapshot, edits, after = proposal.validated(root, validate_args)
             if edits:

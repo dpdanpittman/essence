@@ -158,7 +158,7 @@
           },
           "model": { "provider": "fixture", "id": "example" },
           "snapshotId": "$SNAPSHOT",
-          "output": "{\"schemaVersion\":1,\"edits\":[]}"
+          "output": "{\"schemaVersion\":1,\"requestHash\":\"$REQUEST\",\"edits\":[]}"
         }
       },
       "response": {
