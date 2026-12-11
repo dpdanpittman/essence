@@ -107,16 +107,25 @@ def record(args):
         schema.fields(args, (*proposal.COMMON, 'snapshotId', 'output'), ('targets', 'retryRejected'))
         targets = schema.selected(args)
         schema.require(type(args.get('retryRejected', False)) is bool)
+        raw = args['output']
+        schema.require(isinstance(raw, str))
+        output = schema.encoded(raw)
+        schema.require(0 < len(output) <= schema.MAX_OUTPUT)
+        output_hash = schema.digest(output)
     with transaction(args) as (root, db, identity, _):
         history = History(db, identity)
         status, existing = history.match(args['source'])
         if status == 'overlap':
             conflict('The source overlaps a recorded range.')
         if existing and not (status == 'rejected' and args.get('retryRejected')):
+            if (existing['snapshotId'] != args['snapshotId'] or existing['model'] != args['model']
+                    or existing['targets'] != list(targets) or existing['outputHash'] != output_hash):
+                conflict('A different submission already exists for this source range.')
             return result(existing)
         snapshot, edits, _ = proposal.validated(root, args)
         event = dict(kind='record', proposalId=opaque(), model=args['model'], source=args['source'],
-                     snapshotId=snapshot.id, requestHash=snapshot.request_hash, targets=list(targets), edits=edits)
+                     snapshotId=snapshot.id, requestHash=snapshot.request_hash, outputHash=output_hash,
+                     targets=list(targets), edits=edits)
         with (nullcontext(db) if db is not None else journal.state(root, True)) as dest:
             journal.commit(root, dest, identity, history.names, event, {})
         return {'proposalId': event['proposalId'], 'status': 'pending'}

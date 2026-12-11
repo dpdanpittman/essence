@@ -79,6 +79,16 @@ class Changes(unittest.TestCase):
         for path in (self.root/'.essence-state').iterdir():
             self.assertEqual(path.stat().st_mode & 0o077, 0)
 
+    def test_range_replay_cannot_substitute_a_different_pending_submission(self):
+        args = self.stage_args(1)
+        pid = self.record(**args)
+        empty = json.loads(args['output'])
+        empty['edits'] = []
+        for change in (dict(output=json.dumps(empty)), dict(model=dict(provider='fixture', id='other'))):
+            reply = self.call('proposal.record', **dict(args, **change))
+            self.assertEqual(reply['error']['code'], 'conflict')
+        self.assertEqual(self.ok('proposal.review', proposalId=pid)['changes'], [protocol.WIRE['reviewDeltaExample']])
+
     def test_rejected_gaps_explicit_retry_and_approved_empty(self):
         first = self.stage_args(2, 4)
         pid = self.record(**first)
