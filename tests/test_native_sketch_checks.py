@@ -1,0 +1,121 @@
+"""Native sketch and check operations against disposable stores, never a user profile."""
+import datetime
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+import essence_checks as checks
+import essence_sketch as sketch
+import essence_store as store
+
+
+class SketchChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name).resolve() / 'store'
+        self.args = {'path': str(self.path)}
+        store.create(dict(self.args, scope='personal'))
+        self.book = self.path / 'sketchbook'
+
+    def note(self, year, month, day, text):
+        instant = datetime.datetime(year, month, day, 15, 30, tzinfo=datetime.timezone.utc)
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return instant if tz else instant.replace(tzinfo=None)
+        with patch.object(datetime, 'datetime', Clock), patch.dict('os.environ', ESSENCE_TZ='UTC'):
+            return sketch.append(dict(self.args, text=text))
+
+    def test_rollover_carries_only_latest_blocks_once_across_a_gap(self):
+        jan = self.book / '2026-01.md'
+        original = ('# Sketchbook 2026-01\n- 2026-01-03 10:00 UTC WORK LIST:\n  1. Old plan\n\n'
+                    '- 2026-01-30 10:00 UTC WORK LIST:\n  1. Move seedlings\n\n'
+                    '## PERSONAL OPEN LIST\n- Book class\n')
+        jan.write_text(original)
+        jan.chmod(0o600)
+        self.assertEqual({'id': 'month:2026-03'}, self.note(2026, 3, 1, 'Measure the beds.'))
+        self.note(2026, 3, 2, 'Sow seeds.\nWater.')
+        march = (self.book / '2026-03.md').read_text()
+        self.assertEqual(1, march.count('Move seedlings'))
+        self.assertEqual(1, march.count('Book class'))
+        self.assertNotIn('Old plan', march)
+        self.assertIn('- 2026-03-01 15:30 UTC Measure the beds.\n', march)
+        self.assertTrue(march.endswith('- 2026-03-02 15:30 UTC Sow seeds. Water.\n'))
+        self.assertEqual(original, jan.read_text())
+        self.assertFalse((self.book / 'current.md').is_symlink())
+
+    def test_legacy_current_links_and_early_rotation(self):
+        early = self.book / '2026-03-19.md'
+        early.write_text('## OPEN LIST\n- Repair tray')
+        early.chmod(0o600)
+        link = self.book / 'current.md'
+        link.symlink_to(early)  # absolute but in the book
+        self.assertEqual({'id': 'month:2026-03-19'}, self.note(2026, 3, 20, 'Fix recorded.'))
+        self.assertIn('Repair tray\n- 2026-03-20', early.read_text())
+        before = early.read_bytes()
+        self.note(2026, 4, 1, 'Take stock.')
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.book / '2026-04.md', link.resolve())
+        self.assertIn('Repair tray', link.read_text())
+        self.assertEqual(before, early.read_bytes())
+
+    def test_fresh_month_needs_no_link_and_clock_rollback_does_not_edit_history(self):
+        self.note(2026, 2, 1, 'First sketch.')
+        with self.assertRaises(store.StoreError) as err:
+            self.note(2026, 1, 31, 'Unexpected date.')
+        self.assertEqual('conflict', err.exception.code)
+        self.assertFalse((self.book / '2026-01.md').exists())
+        self.assertFalse((self.book / 'current.md').is_symlink())
+
+    def test_current_link_outside_book_refused_before_mutation(self):
+        other = self.path.parent / '2026-01.md'
+        other.write_text('Untouched')
+        (self.book / 'current.md').symlink_to(other)
+        with self.assertRaises(store.StoreError) as err:
+            self.note(2026, 1, 1, 'No append.')
+        self.assertEqual('unsafe_store', err.exception.code)
+        self.assertEqual('Untouched', other.read_text())
+        self.assertFalse((self.book / '2026-01.md').exists())
+
+    def evaluate(self, ids, reply='Good night!', user='Thanks'):
+        return checks.evaluate(dict(self.args, enabledIds=ids, reply=reply, userText=user))['fired']
+
+    def test_switches_master_and_last_fired_wire_result(self):
+        initial = checks.list_rules(self.args)
+        self.assertTrue(all(not rule['enabled'] for rule in initial['rules']))
+        self.assertIsNone(self.evaluate(['sign-off']))
+        switch = dict(self.args, id='sign-off', enabled=True, baseHash=initial['baseHash'])
+        active = checks.set_rule(switch)
+        with self.assertRaises(store.StoreError) as err:
+            checks.set_rule(dict(switch, enabled=False))
+        self.assertEqual('conflict', err.exception.code)
+        fired = self.evaluate(['sign-off'])
+        self.assertEqual('sign-off', fired['id'])
+        self.assertIn('Good night', fired['reason'])
+        self.assertIsNone(self.evaluate([]))  # profile master off
+        self.assertIsNone(self.evaluate(['sign-off'], user='Good night.'))
+        self.assertIsNone(self.evaluate(['sign-off'], reply='`Good night!`'))
+        checks.set_rule(dict(switch, enabled=False, baseHash=active['baseHash']))
+        self.assertIsNone(self.evaluate(['sign-off']))
+        self.assertFalse((self.path / 'check-count.json').exists())
+        self.assertFalse((self.path / 'checks.json').exists())  # never enable a legacy Stop hook
+
+    def test_imported_rules_remain_intact_and_one_bad_pattern_does_not_block_later_rules(self):
+        config = self.path / 'checks.json'
+        data = json.dumps({'rules': [{'id': 'invalid', 'break': '('},
+                                     {'id': 'slow', 'break': '(a+)+$'},
+                                     {'id': 'answer', 'break': 'answer', 'reason': '{id} matched {hit}.'}]})
+        config.write_text(data)
+        config.chmod(0o600)
+        self.assertEqual({'id': 'answer', 'reason': "answer matched 'Answer'."},
+                         self.evaluate(['invalid', 'slow', 'answer'], 'a' * 100 + '! Answer.'))
+        listed = checks.list_rules(self.args)
+        checks.set_rule(dict(self.args, id='answer', enabled=False, baseHash=listed['baseHash']))
+        self.assertIsNone(self.evaluate(['answer'], 'Answer.'))
+        self.assertEqual(data, config.read_text())
