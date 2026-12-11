@@ -9,7 +9,7 @@ import sys
 # never discover a handler in the selected store, current directory or PATH.
 SCRIPTS = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
-sys.path.append(str(SCRIPTS))
+sys.path.insert(0, str(SCRIPTS))
 import essence_store as store
 import essence_proposal as proposal
 
@@ -26,6 +26,8 @@ def describe(args):
         if not isinstance(version, str) or not version or len(version) > 128:
             raise ValueError()
     except FileNotFoundError:
+        if not (SCRIPTS.parent / '.git').exists():
+            raise store.StoreError('unavailable', 'Reinstall the companion with its package manifest.')
         version = '0.0.0-development'
     except ValueError:
         raise store.StoreError('unavailable', 'Reinstall the companion with a valid package manifest.')
