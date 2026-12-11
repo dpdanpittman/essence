@@ -14,6 +14,8 @@ _Real output of `hooks/session-start-verify.sh` on the invented example portrait
 
 Using oh-my-pi instead of Claude Code? See [the OMP setup](docs/omp.md).
 
+**Trailcam:** compatible builds use the separate `@thesiclab/essence` 3.8.0 companion. Open `/essence` to choose a store or leave memory off. The local interface does not require Claude Code. Learning uses only the provider and model you explicitly choose in Trailcam. The companion owns the Markdown store, snapshots, reviewed edits and undo; it neither calls a provider nor runs commands found in memory. For the protocol and store formats, see [the v1 fixtures](contracts/v1/). The old 3.7.0 bundled installer supports the older hook adapter, not this interface.
+
 ### Native store protocol
 
 A host can inspect or create an Essence store without installing hooks or running Claude. Invoke trusted `python3 -I -S` with the absolute path to the companion's `scripts/essence-protocol.py`. Resolve the script from the installed package, not the working directory. Send one UTF-8 JSON request, close stdin, and read one JSON reply. Each direction allows 1 MiB. An application error is a JSON reply with exit status zero. See the [wire examples](contracts/v1/onboarding.json).
@@ -48,27 +50,27 @@ The fifth and sixth parts are not one file each:
 - **The studio.** A few short wake-ups at night with no task, where the agent has time of its own. The studio is where the agent gets its inspiration. It is a small script, not a hook, and it is off until you install it.
 - **The sketchbook.** The agent's running notes: what happened today, what is in flight, what waits on the person. A folder with one file per month and a pointer to the current one. Each entry is a sketch, one line stamped by the clock.
 
-| File          | What it is                     | Answers                         |
-| ------------- | ------------------------------ | ------------------------------- |
-| The portrait  | who the agent is               | Who am I, with this person?     |
-| The landscape | the ground of one area of work | What is true here now?          |
-| The stroke    | the motion on that ground      | How do I do this one thing?     |
-| The brush     | the ability that makes a mark  | What can I actually touch?      |
+| File                        | What it is                                                        | Answers                             |
+| --------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| The portrait                | who the agent is                                                  | Who am I, with this person?         |
+| The landscape               | the ground of one area of work                                    | What is true here now?              |
+| The stroke                  | the motion on that ground                                         | How do I do this one thing?         |
+| The brush                   | the ability that makes a mark                                     | What can I actually touch?          |
 | The pigment and the cabinet | the secret that loads a brush, and the locked vault it is kept in | Where is the key, and who holds it? |
-| The sketchbook | the running notes, one file per month | What is happening right now? |
+| The sketchbook              | the running notes, one file per month                             | What is happening right now?        |
 
 The portrait is who the agent is. A landscape is the ground it stands on. A stroke is how it does one thing there. A brush is what lets it do it. You can know a stroke perfectly, and without the brush nothing happens. And a brush makes no mark until it is loaded: its pigment is the secret, kept in a cabinet.
 
 A few hooks keep the files loaded and current. Each hook is a script that Claude Code starts by itself at a set moment. Nothing else runs: no server, no database, no background service.
 
-| Script | Event | What it does |
-| --- | --- | --- |
-| `hooks/session-start-verify.sh` | SessionStart | Checks the checksum, prints section 1, tells the agent to read the whole portrait. |
-| `hooks/essence-synthesize.sh` | PreCompact, SessionEnd | Updates the portrait and the landscapes from the transcript. |
-| `hooks/essence-nudge.py` | UserPromptSubmit | Reminds the agent to update landscapes and the sketchbook when the transcript has grown long. |
-| `hooks/essence-now.sh` | UserPromptSubmit | Prints the current time, and how long since the last message and since the session began. |
-| `hooks/essence-check.py` | Stop | Blocks a reply that breaks a rule in `checks.json`. |
-| `hooks/essence-brush-rules.py` | PostToolUse (Write, Edit, MultiEdit) | Checks that a landscape lists the brushes its platforms need. |
+| Script                          | Event                                | What it does                                                                                  |
+| ------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `hooks/session-start-verify.sh` | SessionStart                         | Checks the checksum, prints section 1, tells the agent to read the whole portrait.            |
+| `hooks/essence-synthesize.sh`   | PreCompact, SessionEnd               | Updates the portrait and the landscapes from the transcript.                                  |
+| `hooks/essence-nudge.py`        | UserPromptSubmit                     | Reminds the agent to update landscapes and the sketchbook when the transcript has grown long. |
+| `hooks/essence-now.sh`          | UserPromptSubmit                     | Prints the current time, and how long since the last message and since the session began.     |
+| `hooks/essence-check.py`        | Stop                                 | Blocks a reply that breaks a rule in `checks.json`.                                           |
+| `hooks/essence-brush-rules.py`  | PostToolUse (Write, Edit, MultiEdit) | Checks that a landscape lists the brushes its platforms need.                                 |
 
 The session-start hook also names the sketchbook and the parts of it to read; the nudge hook asks for it to be brought up to date. Two commands in `scripts/` are not hooks: `note` appends a sketch, and `sketchbook-rotate` starts a new month.
 
@@ -409,28 +411,28 @@ This calls the real `claude` command on a temporary copy of the essence folder a
 
 ### Settings
 
-| Variable | Default | Used by |
-| --- | --- | --- |
-| `ESSENCE_DIR` | `~/.claude/essence` | every hook except the time, note, sketchbook-rotate |
-| `ESSENCE_PERSON` | `the person` | synthesis prompt, session-start notes |
-| `ESSENCE_AGENT` | `the agent` | synthesis prompt |
-| `ESSENCE_MODEL` | `opus` | synthesis |
-| `ESSENCE_MIN_MESSAGES` | `3` | synthesis (fewer new messages from the person: skip) |
-| `ESSENCE_NUDGE_MB` | `6` | nudge (first reminder) |
-| `ESSENCE_NUDGE_AGAIN_MB` | `3` | nudge (each reminder after that) |
-| `ESSENCE_TZ` | the machine's time zone | now, note, sketchbook-rotate (the person's time zone, an IANA name such as `Europe/Berlin`) |
-| `ESSENCE_SKETCHBOOK_SCOPE` | `work` | session start, sketchbook-rotate (`work`: work only, PERSONAL lists are not carried; `all`: anything the person brings up; never a secret) |
-| `ESSENCE_SKETCHBOOK_WARN_KB` | `400` | sketchbook-rotate, nudge (the size mark for one month) |
-| `ESSENCE_BRUSH_RULES` | `$ESSENCE_DIR/brush-rules.json` | brush rules (the rules file) |
-| `ESSENCE_PORTRAIT_MAX` | `160000` | synthesis (hard cap in bytes: a run that grows the portrait past it is rolled back), session start (warns at 90 percent of it) |
-| `ESSENCE_LANDSCAPE_MAX` | `60000` | synthesis (hard cap in bytes for one landscape: an edit past it is undone) |
-| `ESSENCE_REREAD_FILE` | `$ESSENCE_DIR/landscapes/action-rules.md` | re-read (the landscape it prints) |
-| `ESSENCE_REREAD_MARKS` | `33,66` | re-read (the marks, in percent of the context window) |
-| `ESSENCE_REREAD_WINDOW` | unset (guessed from the transcript) | re-read (the context window in tokens) |
-| `ESSENCE_REREAD_MAX_CHARS` | `9500` | re-read (the most it prints inline; past it, it tells the agent to read the file) |
-| `ESSENCE_HOOKS_FILE` | `~/.claude/settings.json` | OMP adapter (the Claude Code hook settings file; `--essence-hooks-file` takes precedence) |
-| `STUDIO_CONFIG` | `~/.config/studio/config.json` | studio (the one config file; `--config` wins over it) |
-| `STUDIO_DIR` | the config's `studio_dir` | studio (overrides the studio folder, for tests and dry runs) |
+| Variable                     | Default                                   | Used by                                                                                                                                    |
+| ---------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ESSENCE_DIR`                | `~/.claude/essence`                       | every hook except the time, note, sketchbook-rotate                                                                                        |
+| `ESSENCE_PERSON`             | `the person`                              | synthesis prompt, session-start notes                                                                                                      |
+| `ESSENCE_AGENT`              | `the agent`                               | synthesis prompt                                                                                                                           |
+| `ESSENCE_MODEL`              | `opus`                                    | synthesis                                                                                                                                  |
+| `ESSENCE_MIN_MESSAGES`       | `3`                                       | synthesis (fewer new messages from the person: skip)                                                                                       |
+| `ESSENCE_NUDGE_MB`           | `6`                                       | nudge (first reminder)                                                                                                                     |
+| `ESSENCE_NUDGE_AGAIN_MB`     | `3`                                       | nudge (each reminder after that)                                                                                                           |
+| `ESSENCE_TZ`                 | the machine's time zone                   | now, note, sketchbook-rotate (the person's time zone, an IANA name such as `Europe/Berlin`)                                                |
+| `ESSENCE_SKETCHBOOK_SCOPE`   | `work`                                    | session start, sketchbook-rotate (`work`: work only, PERSONAL lists are not carried; `all`: anything the person brings up; never a secret) |
+| `ESSENCE_SKETCHBOOK_WARN_KB` | `400`                                     | sketchbook-rotate, nudge (the size mark for one month)                                                                                     |
+| `ESSENCE_BRUSH_RULES`        | `$ESSENCE_DIR/brush-rules.json`           | brush rules (the rules file)                                                                                                               |
+| `ESSENCE_PORTRAIT_MAX`       | `160000`                                  | synthesis (hard cap in bytes: a run that grows the portrait past it is rolled back), session start (warns at 90 percent of it)             |
+| `ESSENCE_LANDSCAPE_MAX`      | `60000`                                   | synthesis (hard cap in bytes for one landscape: an edit past it is undone)                                                                 |
+| `ESSENCE_REREAD_FILE`        | `$ESSENCE_DIR/landscapes/action-rules.md` | re-read (the landscape it prints)                                                                                                          |
+| `ESSENCE_REREAD_MARKS`       | `33,66`                                   | re-read (the marks, in percent of the context window)                                                                                      |
+| `ESSENCE_REREAD_WINDOW`      | unset (guessed from the transcript)       | re-read (the context window in tokens)                                                                                                     |
+| `ESSENCE_REREAD_MAX_CHARS`   | `9500`                                    | re-read (the most it prints inline; past it, it tells the agent to read the file)                                                          |
+| `ESSENCE_HOOKS_FILE`         | `~/.claude/settings.json`                 | OMP adapter (the Claude Code hook settings file; `--essence-hooks-file` takes precedence)                                                  |
+| `STUDIO_CONFIG`              | `~/.config/studio/config.json`            | studio (the one config file; `--config` wins over it)                                                                                      |
+| `STUDIO_DIR`                 | the config's `studio_dir`                 | studio (overrides the studio folder, for tests and dry runs)                                                                               |
 
 The studio keeps its settings in one JSON file. Every key is in [docs/studio.md](docs/studio.md). The [OMP adapter](docs/omp.md) reads commands from a Claude Code hook settings file.
 
@@ -500,23 +502,23 @@ The fonts, Alegreya and Alegreya Sans, are served from the site itself (`site/pu
 
 Nothing here is needed for a working copy. Every setting is read when the site is built.
 
-| Variable | Default | What it does |
-| --- | --- | --- |
-| `ESSENCE_SITE_URL` | the "Website" line at the top of this README | the site's address, used for the canonical link, the social card, the sitemap and robots.txt |
-| `ESSENCE_UPDATED` | the date of the newest git commit, else the newest release date | the "updated" date on the first screen and in the sitemap |
-| `ESSENCE_UMAMI_ID` | unset (no analytics) | loads a self-hosted Umami tracker from the same origin (`/u/m.js`, no cookies, Do Not Track respected), and adds click events: `install-copy`, `github`, `rss`, `xsite` |
-| `ESSENCE_UMAMI_DOMAINS` | unset | limits the tracker to the named hosts |
-| `ESSENCE_UMAMI_SALT` | `month` | what the privacy page says about how often the Umami server changes its salt: `month` (Umami's default) or `day` (only if the server runs with `SALT_ROTATION=day`) |
-| `ESSENCE_UMAMI_RETENTION` | unset | how long the Umami server keeps its data, in words ("25 months"). Unset, the privacy page says the data stays until the operator deletes it |
-| `ESSENCE_FOOTER_LINKS` | unset | a row of related sites in the footer: `Label=https://url;Label=https://url` |
-| `ESSENCE_REL_ME` | unset | profile URLs of the same person, as `<link rel="me">`, separated by spaces |
-| `ESSENCE_AI_TRAINING` | `disallow` | `disallow` asks AI training crawlers to stay out in robots.txt and says so on the privacy page; `allow` writes the `*` group alone |
-| `ESSENCE_PRIVACY` | `off` | the privacy page at `/privacy/`: `off`, `draft` (built, marked Draft, noindex, not linked, not in the sitemap) or `live` (linked from the footer and in the sitemap) |
-| `ESSENCE_PRIVACY_OPERATOR` | unset | who runs this copy of the site, required for `live` |
-| `ESSENCE_PRIVACY_CONTACT` | unset | an email address or URL for privacy questions, required for `live` |
-| `ESSENCE_PRIVACY_DATE` | unset | the date the page took effect, `YYYY-MM-DD`, required for `live` |
-| `ESSENCE_PRIVACY_LOGS` | unset | one or two true sentences about what the web server records and for how long, required for `live` |
-| `ESSENCE_PRIVACY_ANALYTICS` | unset | the operator's own sentences on the analytics server: how often the visitor ID changes and how long data is kept. Set, they replace the page's built-in sentences on the salt and retention |
+| Variable                    | Default                                                         | What it does                                                                                                                                                                                |
+| --------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ESSENCE_SITE_URL`          | the "Website" line at the top of this README                    | the site's address, used for the canonical link, the social card, the sitemap and robots.txt                                                                                                |
+| `ESSENCE_UPDATED`           | the date of the newest git commit, else the newest release date | the "updated" date on the first screen and in the sitemap                                                                                                                                   |
+| `ESSENCE_UMAMI_ID`          | unset (no analytics)                                            | loads a self-hosted Umami tracker from the same origin (`/u/m.js`, no cookies, Do Not Track respected), and adds click events: `install-copy`, `github`, `rss`, `xsite`                     |
+| `ESSENCE_UMAMI_DOMAINS`     | unset                                                           | limits the tracker to the named hosts                                                                                                                                                       |
+| `ESSENCE_UMAMI_SALT`        | `month`                                                         | what the privacy page says about how often the Umami server changes its salt: `month` (Umami's default) or `day` (only if the server runs with `SALT_ROTATION=day`)                         |
+| `ESSENCE_UMAMI_RETENTION`   | unset                                                           | how long the Umami server keeps its data, in words ("25 months"). Unset, the privacy page says the data stays until the operator deletes it                                                 |
+| `ESSENCE_FOOTER_LINKS`      | unset                                                           | a row of related sites in the footer: `Label=https://url;Label=https://url`                                                                                                                 |
+| `ESSENCE_REL_ME`            | unset                                                           | profile URLs of the same person, as `<link rel="me">`, separated by spaces                                                                                                                  |
+| `ESSENCE_AI_TRAINING`       | `disallow`                                                      | `disallow` asks AI training crawlers to stay out in robots.txt and says so on the privacy page; `allow` writes the `*` group alone                                                          |
+| `ESSENCE_PRIVACY`           | `off`                                                           | the privacy page at `/privacy/`: `off`, `draft` (built, marked Draft, noindex, not linked, not in the sitemap) or `live` (linked from the footer and in the sitemap)                        |
+| `ESSENCE_PRIVACY_OPERATOR`  | unset                                                           | who runs this copy of the site, required for `live`                                                                                                                                         |
+| `ESSENCE_PRIVACY_CONTACT`   | unset                                                           | an email address or URL for privacy questions, required for `live`                                                                                                                          |
+| `ESSENCE_PRIVACY_DATE`      | unset                                                           | the date the page took effect, `YYYY-MM-DD`, required for `live`                                                                                                                            |
+| `ESSENCE_PRIVACY_LOGS`      | unset                                                           | one or two true sentences about what the web server records and for how long, required for `live`                                                                                           |
+| `ESSENCE_PRIVACY_ANALYTICS` | unset                                                           | the operator's own sentences on the analytics server: how often the visitor ID changes and how long data is kept. Set, they replace the page's built-in sentences on the salt and retention |
 
 The privacy page says only what the build knows to be true: no cookies, no request to another host, and, when analytics is on, what Umami stores. Everything about the server around the site comes from these settings. The build refuses `live` until all four are set.
 

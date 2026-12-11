@@ -69,6 +69,9 @@ def check(archive_path, tag):
         stamp = home / '.trailcam/essence/.package-version'
         if stamp.read_text().strip() != manifest['version'] or (home / '.claude').exists():
             raise ValueError('bundled installation did not initialize the expected store')
+        subprocess.run([sys.executable, '-I', '-S', ROOT / 'scripts/check-native-release.py',
+                        Path(temp) / 'package', manifest['version']], cwd=home,
+                       env={'HOME': str(home), 'PATH': os.defpath}, check=True)
 
 
 if __name__ == '__main__':
