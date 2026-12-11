@@ -1,6 +1,7 @@
 """Small stdlib bindings to local OS facilities absent from Python's os module."""
 import ctypes as c
 import errno
+import hashlib
 import os
 import sys
 
@@ -30,6 +31,56 @@ def exchange(src_fd, src, dst_fd, dst):
     fn = native(name, c.c_int, c.c_int, c.c_char_p, c.c_int, c.c_char_p, c.c_uint)
     if fn(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), 2) != 0:
         raise OSError(c.get_errno(), 'Atomic file exchange failed')
+
+
+def darwin_attributes(fd):
+    """Darwin has no Python fd-xattr API. Read the exact ACL and extended attributes."""
+    ptr, size = c.c_void_p, c.c_size_t
+    listing = native('flistxattr', c.c_ssize_t, c.c_int, ptr, size, c.c_int)
+    get = native('fgetxattr', c.c_ssize_t, c.c_int, c.c_char_p, ptr, size, c.c_uint32, c.c_int)
+
+    def fetch(fn, args, flags):
+        n = fn(*args, None, 0, *flags)
+        if n < 0 or n > 4 * 1024 * 1024:
+            raise OSError(c.get_errno() if n < 0 else errno.EFBIG, 'Cannot inspect file policy')
+        buf = c.create_string_buffer(n or 1)
+        if fn(*args, buf, n, *flags) != n:
+            raise OSError(errno.EAGAIN, 'File policy changed while being inspected')
+        return buf.raw[:n]
+
+    for key in sorted(fetch(listing, (fd,), (0,)).split(b'\0')):
+        if key:
+            yield key, fetch(get, (fd, key), (0, 0))
+    acl = native('acl_get_fd', ptr, c.c_int)(fd)
+    if not acl:
+        if c.get_errno() == errno.ENOENT:
+            return
+        raise OSError(c.get_errno(), 'Cannot inspect file ACL')
+    free = native('acl_free', c.c_int, ptr)
+    try:
+        n = c.c_ssize_t()
+        text = native('acl_to_text', ptr, ptr, c.POINTER(c.c_ssize_t))(acl, c.byref(n))
+        if not text:
+            raise OSError(c.get_errno(), 'Cannot encode file ACL')
+        try:
+            yield b'', c.string_at(text, n.value)
+        finally:
+            free(text)
+    finally:
+        free(acl)
+
+
+def policy_hash(fd):
+    if sys.platform == 'darwin':
+        attrs = darwin_attributes(fd)
+    else:
+        attrs = ((os.fsencode(k), os.getxattr(fd, k)) for k in sorted(os.listxattr(fd)))
+    h = hashlib.sha256()
+    for key, value in attrs:
+        for part in (key, value):
+            h.update(len(part).to_bytes(8, 'big'))
+            h.update(part)
+    return h.hexdigest()
 
 
 def copy_policy(src, dst):

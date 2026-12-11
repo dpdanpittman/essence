@@ -32,6 +32,8 @@ With `proposal: 1` and `history: 1`, record a validated result before asking for
 
 Back up `.essence-state` with the portrait and digest: it contains private preimages, decisions and recovery data. Native writers sharing the store lock get an all-or-nothing view of a change. Other readers can see the portrait and digest change at different times. When an outside editor races a write, the companion keeps displaced files rather than discarding them and reports a conflict. It refuses writes on filesystems without atomic exchange. After an interruption, `proposal.recover` or the next review restores the original files; if it cannot do that without displacing newer work, it leaves both versions for the owner. Read-only inspection never performs recovery.
 
+An editor can also save through a descriptor it opened before an exchange. If that happens during publication, the companion detects the changed original and attempts rollback. If it happens after commit, the next history or proposal operation reports a conflict. Back up the whole store before manual reconciliation: the editor’s version is under `.essence-state/held-…`, and the published version remains at the document path.
+
 ## What it is
 
 Each new session of a coding agent starts as a stranger. Essence closes that gap with four kinds of files that live on the owner's machine, in `~/.claude/essence/`:

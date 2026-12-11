@@ -2,6 +2,7 @@
 import os
 from contextlib import contextmanager
 
+from essence_platform import policy_hash
 from essence_store import StoreError, fd_at, open_store, private_file, require_native, unsafe
 import essence_proposal_schema as schema
 
@@ -29,10 +30,11 @@ def image(parent, name, limit):
                 data = f.read(limit+1)
             if len(data) > limit:
                 unsafe()
+            policy = policy_hash(fd)
             if os.fstat(fd).st_ctime_ns != st.st_ctime_ns or len(data) != st.st_size:
                 raise StoreError('conflict', 'The file changed while it was being read.')
             return data, [st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_mode,
-                          st.st_uid, st.st_gid, schema.digest(data)]
+                          st.st_uid, st.st_gid, schema.digest(data), policy]
     except FileNotFoundError:
         return None, None
 

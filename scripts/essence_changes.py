@@ -36,6 +36,7 @@ class History:
         try:
             for name in self.names:
                 event = journal.read_event(db, name, identity)
+                journal.check_displaced(db, event)
                 pid, kind = event['proposalId'], event['kind']
                 if kind == 'record':
                     selected = schema.selected(dict(source=event['source'], model=event['model'],

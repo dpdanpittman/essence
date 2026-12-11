@@ -91,6 +91,67 @@ class Changes(unittest.TestCase):
                               capture_output=True, text=True, timeout=5, check=True)
         return json.loads(proc.stdout)
 
+    def test_record_preserves_unrelated_private_scratch_file(self):
+        state = self.root/'.essence-state'
+        state.mkdir(mode=0o700)
+        owner_file = state/'write.part'
+        owner_file.write_bytes(b'Owner recovery copy.')
+        self.record(**self.stage_args(1))
+        self.assertEqual(owner_file.read_bytes(), b'Owner recovery copy.')
+
+    def test_restored_pending_intent_cannot_reverse_a_committed_approval(self):
+        args = self.stage_args(1)
+        self.ok('proposal.approve', proposalId=self.record(**args))
+        state = self.root/'.essence-state'
+        pending = state/'pending.json'
+        with pending.open('xb') as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(max(state.glob('event-*.json')).read_bytes())
+        applied = self.doc.read_bytes()
+        self.assertTrue(self.ok('proposal.recover')['recovered'])
+        self.assertEqual(self.doc.read_bytes(), applied)
+        self.assertEqual(self.ok('proposal.cursors', **self.key)['accepted'], [args['source']])
+        self.assertEqual([x['kind'] for x in self.history()], ['approve'])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux POSIX access ACL')
+    def test_same_mode_acl_change_invalidates_staged_proposal(self):
+        import struct
+        absent_id = 0xffffffff
+        # An extra named entry with no permissions: no access is granted by this test.
+        entries = [(1,6,absent_id), (2,0,os.getuid()+1), (4,4,absent_id), (16,4,absent_id), (32,0,absent_id)]
+        acl = struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *e) for e in entries)
+        os.setxattr(self.doc, 'system.posix_acl_access', acl)
+        mode = self.doc.stat().st_mode
+        pid = self.record(**self.stage_args(1))
+        os.removexattr(self.doc, 'system.posix_acl_access')
+        self.assertEqual(self.doc.stat().st_mode, mode)
+        self.assertEqual(self.call('proposal.approve', proposalId=pid)['error']['code'], 'conflict')
+        self.assertEqual(self.doc.read_bytes(), self.original)
+
+    def test_displaced_descriptor_save_is_restored_before_commit(self):
+        args = self.stage_args(1)
+        reply = self.hooked_approve(self.record(**args), '''original = j.move
+def write_old(root, db, event, rollback):
+    j.move = original
+    with os.fdopen(os.open('portrait.md', os.O_WRONLY|os.O_APPEND,dir_fd=root),'ab') as f:
+        original(root, db, event, rollback)
+        f.write(b'Late editor note.')
+j.move = write_old''')
+        self.assertEqual(reply['error']['code'], 'conflict')
+        self.assertEqual(self.doc.read_bytes(), self.original+b'Late editor note.')
+        self.assertFalse(self.stamp.exists())
+        self.assertEqual(self.ok('proposal.cursors', **self.key)['pending'], [args['source']])
+
+    def test_displaced_descriptor_save_after_commit_reports_conflict_without_losing_either_version(self):
+        with self.doc.open('ab') as f:
+            self.ok('proposal.approve', proposalId=self.record(**self.stage_args(1)))
+            applied = self.doc.read_bytes()
+            f.write(b'Late editor note.')
+        self.assertEqual(self.call('history.list', profileId='demo')['error']['code'], 'conflict')
+        self.assertEqual(self.doc.read_bytes(), applied)
+        held, = (self.root/'.essence-state').glob('held-*-portrait')
+        self.assertEqual(held.read_bytes(), self.original+b'Late editor note.')
+
     def test_exchange_restores_an_external_save_between_compare_and_rename(self):
         args = self.stage_args(1)
         pid = self.record(**args)
