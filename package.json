@@ -1,0 +1,32 @@
+{
+  "name": "@thesiclab/essence",
+  "version": "3.7.0",
+  "description": "Essence hooks, templates and installer for local agent memory",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thesiclab/essence.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "install.sh",
+    "hooks/*.py",
+    "hooks/*.sh",
+    "scripts/note",
+    "scripts/sketchbook-rotate",
+    "scripts/install-bundled.py",
+    "templates/",
+    "examples/",
+    "adapters/omp/essence-hooks.ts",
+    "adapters/omp/LICENSE-MIT",
+    "adapters/omp/README.md",
+    "adapters/omp/hooks.example.json",
+    "docs/omp.md",
+    "docs/setup.md",
+    "docs/reread.md",
+    "docs/sketchbook.md",
+    "LICENSE"
+  ]
+}

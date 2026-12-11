@@ -48,9 +48,12 @@ HOOK_FILES=(session-start-verify.sh essence-synthesize.sh essence-reduce.py esse
 TOOL_FILES=(note sketchbook-rotate)   # commands from scripts/, not hooks
 
 DRY=0; UNINSTALL=0; TZ_NAME=""; PERSON=""; AGENT=""; SCOPE=""; REREAD=""
+HARNESS=claude; BUNDLED=0
 usage() { sed -n '5,7p' "$0" | sed 's/^# \{0,5\}//' >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
+    --harness) HARNESS="${2:-}"; [[ "$HARNESS" == claude || "$HARNESS" == trailcam ]] || usage; shift 2;;
+    --bundled-adapter) BUNDLED=1; shift;;
     --dry-run) DRY=1; shift;;
     --uninstall) UNINSTALL=1; shift;;
     --tz) TZ_NAME="${2:-}"; [ -n "$TZ_NAME" ] || usage; shift 2;;
@@ -62,6 +65,12 @@ while [ $# -gt 0 ]; do
     *) echo "install.sh: unknown argument $1" >&2; usage;;
   esac
 done
+if [[ "$HARNESS" == trailcam || "$BUNDLED" == 1 ]]; then
+  [[ "$HARNESS" == trailcam && "$BUNDLED" == 1 && "$UNINSTALL" == 0 ]] || usage
+  if [[ "${TRAILCAM_NO_ESSENCE:-}" == 1 ]]; then echo "Essence disabled; nothing changed."; exit 0; fi
+  exec python3 -I "$REPO/scripts/install-bundled.py" "${PI_CONFIG_DIR:-$HOME/.trailcam}" \
+    "$DRY" "$TZ_NAME" "$PERSON" "$AGENT" "$SCOPE" "$REREAD" "${HOOK_FILES[@]/#/hooks/}" "${TOOL_FILES[@]/#/scripts/}"
+fi
 
 t() { printf '%s' "${1/#"$HOME"/\~}"; }   # a path as the reader types it: ~/... instead of the full home path
 say() { if [ "$DRY" = 1 ]; then echo "would: $*"; else echo "done:  $*"; fi; }

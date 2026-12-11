@@ -2,6 +2,12 @@
 
 One extension connects OMP to the unchanged Essence hooks. It reads Claude Code's `settings.json` hook format. The adapter targets `@oh-my-pi/pi-coding-agent` 19.2.1 on systems with Bash.
 
+## Trailcam's bundled adapter
+
+Trailcam 1.0.2 looks for `@thesiclab/essence@3.7.0` alongside its own package. It runs `bash install.sh --harness trailcam --bundled-adapter` from that companion. It does not need a second extension. Setup uses `~/.trailcam/`, not Claude Code settings. Repeat setup preserves edited scripts, settings, portrait and sketches. `TRAILCAM_NO_ESSENCE=1` disables this integration without deleting files.
+
+This legacy mode needs Linux, Python 3, Bash and the tools used by the hooks. Trailcam 1.0.2 lacks the local-read restriction needed for automatic synthesis. The hook refuses to send a transcript to an unsupported runner; it does not fall back to Claude.
+
 ## Install
 
 1. If you already use Essence in Claude Code, keep the installed scripts, memory files, and settings. Otherwise, follow the [Essence setup](setup.md) or use `./install.sh` from this checkout. The installer puts the hook scripts in `~/.claude/scripts/` and writes the hook entries to `~/.claude/settings.json`. Synthesis still runs `claude -p`. OMP does not replace that command. If you do not want to use Claude Code for synthesis, omit the synthesis commands from `PreCompact` and `SessionEnd` in the settings file that OMP reads.

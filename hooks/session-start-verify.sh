@@ -112,7 +112,7 @@ fi
 cat <<EOF
 
 > 🧠 **READ YOUR ENTIRE PORTRAIT NOW, before your first reply. Every session start and every compaction, no exceptions.**
-> Only IDENTITY is inlined above. Read \`~/.claude/essence/portrait.md\` (${PORTRAIT_LINES} lines, ${PORTRAIT_BYTES} bytes) with these exact Read calls, in parallel: ${CHUNKS}
+> Only IDENTITY is inlined above. Read \`${PORTRAIT_FILE/#"$HOME"/\~}\` (${PORTRAIT_LINES} lines, ${PORTRAIT_BYTES} bytes) with these exact Read calls, in parallel: ${CHUNKS}
 > Standing rule: read the ENTIRE portrait at every session start and after every compaction. Never skip, never sample.
 > Then tell ${PERSON} in one short line that the portrait is loaded. Sections 2-10 are how ${PERSON} wants you to work.
 EOF
