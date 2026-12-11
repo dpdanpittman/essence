@@ -7,7 +7,10 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import uuid
+
+from essence_platform import acl_grants, exclusive_rename
 
 try:
     import fcntl
@@ -16,7 +19,8 @@ except ImportError:
 
 META = '.essence-store.json'
 INIT = '.essence-creating'
-STAGE = re.compile(r'\.essence-migrate-([0-9a-f]{32})-([0-9a-f]{64})\.part\Z')
+JOURNAL = '.essence-migration'
+STAGE = re.compile(r'(apply|undo)-([0-9a-f]{32})-([0-9a-f]{64})\Z')
 MONTH = re.compile(r'[0-9]{4}-(?:0[1-9]|1[0-2])(?:-[0-9]{2})?\.md\Z')
 LIMIT_FILES, LIMIT_BYTES = 32768, 256 * 1024 * 1024
 TEMPLATE = Path(__file__).resolve().parent.parent / 'templates' / 'portrait.md'
@@ -61,6 +65,10 @@ def check_owned(st):
 
 @contextmanager
 def fd_at(parent, name, flags, mode=0o600):
+    if not flags & (os.O_DIRECTORY | os.O_CREAT):
+        st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            unsafe()
     try:
         fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode, dir_fd=parent)
     except (NotADirectoryError, IsADirectoryError):
@@ -70,6 +78,8 @@ def fd_at(parent, name, flags, mode=0o600):
             unsafe()
         raise
     try:
+        if acl_grants(fd):
+            unsafe()
         yield fd
     finally:
         os.close(fd)
@@ -80,6 +90,10 @@ def directory(names):
     fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
     try:
         for name in names:
+            st = os.fstat(fd)
+            if (st.st_uid not in (0, os.getuid()) or
+                    st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX or acl_grants(fd, ancestor=True)):
+                unsafe()
             try:
                 new = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except OSError as exc:
@@ -126,6 +140,8 @@ def open_store(path, exclusive=False, allow_interrupted=False):
     runtime()
     with directory(parts(path)) as root:
         check_owned(os.fstat(root))
+        if acl_grants(root):
+            unsafe()
         with lock(root, exclusive):
             if not allow_interrupted:
                 check_interrupted(root)
@@ -172,6 +188,15 @@ def read_meta(root):
         raise StoreError('unsupported_format', 'This engine cannot read this store format.')
     if not isinstance(meta.get('storeId'), str) or not re.fullmatch('[0-9a-f]{32}', meta['storeId']):
         unsafe()
+    if 'migration' in meta:
+        old = meta['migration']
+        if (not isinstance(old, dict) or old.get('id') != meta['storeId'] or
+                'before' not in old or old['before'] is not None or
+                not isinstance(old.get('documentsHash'), str) or
+                not re.fullmatch('[0-9a-f]{64}', old['documentsHash'])):
+            unsafe()
+    elif meta.get('scope') not in ('work', 'personal'):
+        unsafe()
     return meta
 
 
@@ -185,14 +210,40 @@ def names_at(root):
     return sorted(names)
 
 
-def journal(names):
-    stages = [n for n in names if STAGE.fullmatch(n)]
-    if len(stages) > 1:
+@contextmanager
+def workdir(root, create=False):
+    if create:
+        try:
+            os.mkdir(JOURNAL, 0o700, dir_fd=root)
+        except FileExistsError:
+            pass
+        os.fsync(root)
+    with fd_at(root, JOURNAL, os.O_RDONLY | os.O_DIRECTORY) as work:
+        st = os.fstat(work)
+        if st.st_uid != os.getuid() or st.st_mode & 0o077:
+            unsafe()
+        yield work
+
+
+def journal(work):
+    entries = names_at(work)
+    if not entries:
+        return None
+    if len(entries) != 1 or not STAGE.fullmatch(entries[0]):
         unsafe()
-    return stages[0] if stages else None
+    return entries[0]
 
 
-def inventory(root, digest=False, skip=None, path=None):
+def pending(root, names):
+    if JOURNAL in names:
+        with workdir(root) as work:
+            stage = journal(work)
+            if stage:
+                op = 'undoMigration' if stage.startswith('undo-') else 'migrate'
+                conflict(f'Store transition was interrupted. Resume store.{op}.')
+
+
+def inventory(root, digest=False, path=None, skip=None):
     """Hash unmodified legacy data only for migration/undo, never for an inspection."""
     docs = {'portrait': 0, 'landscapes': 0, 'months': 0}
     h = hashlib.sha256() if digest else None
@@ -203,7 +254,7 @@ def inventory(root, digest=False, skip=None, path=None):
         if depth > 32:
             unsafe()
         for name in names_at(fd):
-            if not prefix and (name == META or name == skip):
+            if not prefix and name in (META, JOURNAL, skip):
                 continue
             count += 1
             if count > LIMIT_FILES:
@@ -214,6 +265,7 @@ def inventory(root, digest=False, skip=None, path=None):
                 # Field lengths and type tags separate names, content hashes and links.
                 key = os.fsencode(rel)
                 h.update(len(key).to_bytes(4, 'big') + key)
+                h.update(stat.S_IMODE(st.st_mode).to_bytes(2, 'big'))
             if stat.S_ISLNK(st.st_mode):
                 if rel != 'sketchbook/current.md' or st.st_uid != os.getuid():
                     unsafe()
@@ -241,6 +293,9 @@ def inventory(root, digest=False, skip=None, path=None):
                 continue
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                 unsafe()
+            if sys.platform == 'darwin' and not h:
+                with fd_at(fd, name, os.O_RDONLY):
+                    pass  # fd_at checks extended grants without reading document data.
             if rel == 'portrait.md':
                 docs['portrait'] = 1
             elif prefix == 'landscapes/' and name.endswith('.md') and name != 'INDEX.md':
@@ -277,8 +332,7 @@ def inspect_fd(root, path=None):
     names = names_at(root)
     if INIT in names:
         conflict('Creation was interrupted. Choose a new destination and keep this directory for inspection.')
-    if journal(names):
-        conflict('Migration was interrupted. Resume the explicit migration.')
+    pending(root, names)
     # History has an independent lifetime and must not consume the document inventory quota.
     if meta and STATE in names:
         with fd_at(root, STATE, os.O_RDONLY | os.O_DIRECTORY) as state, os.scandir(state) as entries:
@@ -304,8 +358,9 @@ def require_native(root):
     if not meta:
         raise StoreError('not_store', 'An initialized native store is required.')
     names = names_at(root)
-    if INIT in names or journal(names):
+    if INIT in names:
         conflict('Store initialization is incomplete.')
+    pending(root, names)
     return meta
 
 
@@ -342,9 +397,14 @@ def create(args):
     scope = args['scope']
     if scope not in ('work', 'personal'):
         raise StoreError('invalid_request', 'Choose work or personal scope.')
-    template = TEMPLATE.read_bytes()
+    # The shared template's authoring comments name the legacy harness root.
+    # In a native profile every document reference is relative to this store.
+    template = TEMPLATE.read_bytes().replace(b'~/.claude/essence/', b'')
     with directory(names[:-1]) as parent:
         check_owned(os.fstat(parent))
+        if acl_grants(parent):
+            unsafe()
+        os.fsync(parent)
         try:
             os.mkdir(names[-1], mode=0o700, dir_fd=parent)
         except FileExistsError:
@@ -377,46 +437,84 @@ def migrate(args):
             conflict('Store is not a legacy migration candidate.')
         if STATE in names:
             conflict('This legacy store already uses the native transaction directory name.')
-        stage = journal(names)
-        docs, digest = inventory(root, digest=True, skip=stage, path=args['path'])
+        os.fsync(root)
+        docs, digest = inventory(root, digest=True, path=args['path'])
         if not docs['portrait']:
             raise StoreError('not_store', 'The selected directory has no Essence portrait.')
-        if stage:
-            identity, previous = STAGE.fullmatch(stage).groups()
-            if previous != digest:
-                conflict('Store changed during migration. Preserve the journal and review the changes.')
-        else:
-            identity = uuid.uuid4().hex
-            stage = f'.essence-migrate-{identity}-{digest}.part'
-        record = encode(migration_meta(identity, digest))
-        if stage not in names:
-            new_file(root, stage, record)
-        else:
-            # The name contains the intended identity and digest. Recovery only
-            # completes an exact prefix of the intended metadata, never arbitrary bytes.
-            with fd_at(root, stage, os.O_RDWR) as fd:
-                private_file(fd, len(record))
-                prefix = os.read(fd, len(record) + 1)
-                if not record.startswith(prefix):
-                    unsafe()
-                write_bytes(fd, record[len(prefix):])
-        os.fsync(root)
-        # The snapshot is the absent marker and a digest of every unchanged user
-        # file. Renaming its complete record is the only format commit point.
-        os.rename(stage, META, src_dir_fd=root, dst_dir_fd=root)
-        os.fsync(root)
+        with workdir(root, create=True) as work:
+            stage = journal(work)
+            if stage:
+                action, identity, previous = STAGE.fullmatch(stage).groups()
+                if action != 'apply' or previous != digest:
+                    conflict('Store changed during migration. Preserve the journal and review the changes.')
+            else:
+                identity = uuid.uuid4().hex
+            record = encode(migration_meta(identity, digest))
+            if not stage:
+                stage = f'apply-{identity}-{digest}'
+                new_file(work, stage, record)
+            else:
+                with fd_at(work, stage, os.O_RDWR) as fd:
+                    private_file(fd, len(record))
+                    prefix = os.read(fd, len(record) + 1)
+                    if not record.startswith(prefix):
+                        unsafe()
+                    write_bytes(fd, record[len(prefix):])
+            os.fsync(work)
+            try:
+                exclusive_rename(work, stage, root, META)
+            except FileExistsError:
+                conflict('A format marker appeared. Both records were preserved.')
+            os.fsync(root)
+            os.fsync(work)
         return dict(result('native', docs), migrationId=identity)
 
 
 def undo(args):
     with open_store(args['path'], exclusive=True) as root:
-        meta = require_native(root)
-        old = meta.get('migration')
-        if not isinstance(old, dict) or type(args['migrationId']) is not str or args['migrationId'] != old.get('id'):
+        meta = read_meta(root)
+        identity = args['migrationId']
+        if not isinstance(identity, str) or not re.fullmatch('[0-9a-f]{32}', identity):
             conflict('This migration does not belong to the selected store.')
-        docs, digest = inventory(root, digest=True, path=args['path'])
-        if meta != migration_meta(args['migrationId'], digest):
-            conflict()
-        os.unlink(META, dir_fd=root)
+        if meta and meta.get('migration', {}).get('id') != identity:
+            conflict('This migration does not belong to the selected store.')
         os.fsync(root)
+        docs, digest = inventory(root, digest=True, path=args['path'])
+        expected = encode(migration_meta(identity, digest))
+        if meta and encode(meta) != expected:
+            conflict()
+        if JOURNAL not in names_at(root) and not meta:
+            conflict('No migration is available to undo.')
+        with workdir(root, create=bool(meta)) as work:
+            stage = journal(work)
+            if stage:
+                action, old_id, old_digest = STAGE.fullmatch(stage).groups()
+                if action != 'undo' or old_id != identity or meta:
+                    conflict('A different transition or marker is present. Both records were preserved.')
+            else:
+                if not meta:
+                    conflict('No migration is available to undo.')
+                stage = f'undo-{identity}-{digest}'
+                # Claim the actual marker before checking its bytes. Never unlink
+                # the public pathname after validating an earlier lookup of it.
+                exclusive_rename(root, META, work, stage)
+                os.fsync(work)
+                os.fsync(root)
+            try:
+                captured = read_at(work, stage, len(expected))
+                matches = captured == expected
+            except StoreError:
+                captured, matches = None, False
+            if not matches:
+                if not meta and captured != encode(migration_meta(identity, old_digest)):
+                    conflict('The interrupted undo record is unrecognized. Its bytes were preserved.')
+                try:
+                    exclusive_rename(work, stage, root, META)
+                except FileExistsError:
+                    conflict('A different marker is present. Both records were preserved.')
+                os.fsync(root)
+                os.fsync(work)
+                conflict()
+            os.unlink(stage, dir_fd=work)
+            os.fsync(work)
         return result('legacy', docs)

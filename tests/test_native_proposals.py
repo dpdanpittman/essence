@@ -25,7 +25,7 @@ class ProposalCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.store = Path(self.tmp.name) / 'store'
+        self.store = Path(self.tmp.name).resolve() / 'store'
         self.doc = self.store / 'portrait.md'
         self.args = copy.deepcopy(WIRE['fixtures'][0]['request']['args'])
         self.args['path'] = str(self.store)
@@ -92,7 +92,7 @@ class ProposalCase(unittest.TestCase):
     def test_snapshot_not_reusable_across_store_source_model_or_changed_bytes(self):
         args, obj = self.model()
         args['output'] = json.dumps(obj)
-        other = Path(self.tmp.name) / 'other'
+        other = self.store.parent / 'other'
         self.ok('store.create', {'path': str(other), 'scope': 'work'})
         for change in ({'path': str(other)}, {'source': dict(args['source'], profileId='other')},
                        {'model': dict(args['model'], id='other')},
@@ -108,3 +108,8 @@ class ProposalCase(unittest.TestCase):
             create()
             self.assertFalse(call('proposal.prepare', self.args)['ok'])
             self.doc.unlink()
+
+    def test_ambiguous_heading_cannot_disclose_a_different_section(self):
+        self.doc.write_bytes(self.doc.read_bytes().replace(b'### 2. COMMUNICATION', b'### 2. TRUST & AUTONOMY'))
+        result = call('proposal.prepare', self.args)
+        self.assertEqual(result['error']['code'], 'unsafe_store')
