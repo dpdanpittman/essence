@@ -12,9 +12,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 import essence_store as store
 import essence_proposal as proposal
+import essence_checks as checks
+import essence_sketch as sketch
 
 LIMIT = 1024 * 1024
-CAPABILITIES = {'store': 1, **proposal.CAPABILITIES}
+CAPABILITIES = {'store': 1, 'sketch': 1, 'check': 1, **proposal.CAPABILITIES}
 
 
 def describe(args):
@@ -42,9 +44,16 @@ OPERATIONS = {
     'store.migrate': store.migrate,
     'store.undoMigration': store.undo,
     **proposal.OPERATIONS,
+    'sketch.append': sketch.append,
+    'check.list': checks.list_rules,
+    'check.set': checks.set_rule,
+    'check.evaluate': checks.evaluate,
 }
 FIELDS = {'describe': set(), 'store.inspect': {'path'}, 'store.create': {'path', 'scope'},
-          'store.migrate': {'path', 'fromFormat'}, 'store.undoMigration': {'path', 'migrationId'}}
+          'store.migrate': {'path', 'fromFormat'}, 'store.undoMigration': {'path', 'migrationId'},
+          'sketch.append': {'path', 'text'}, 'check.list': {'path'},
+          'check.set': {'path', 'id', 'enabled', 'baseHash'},
+          'check.evaluate': {'path', 'enabledIds', 'reply', 'userText'}}
 
 
 def invalid():
