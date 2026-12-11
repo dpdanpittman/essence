@@ -19,6 +19,8 @@ Before connecting npm, configure the GitHub `npm-release` environment to allow d
 
 ## Release
 
+Publish and verify `@thesiclab/essence@3.7.0` on npm **before creating the `v3.8.0` GitHub release**. The staged prerelease does not count. Complete the registry, provenance and clean-install checks below first.
+
 After the packaging and publishing PRs are merged and their checks pass, create a [GitHub release](https://github.com/thesiclab/essence/releases/new) for the reviewed commit. Use the tag `v` followed by the exact root manifest version. Do not mark the stable release as a prerelease. Run `gh workflow run essence-npm-release.yml -R thesiclab/essence --ref main -f tag=v3.7.0` (substitute the new version for later releases). Approve the `npm-release` job for the run on `main`. No local `npm publish` is needed.
 
 Run the workflow while the release tag is the current tip of protected `main`. The attested workflow commit must be the commit being packed; the workflow refuses an older tag rather than publishing misleading provenance.

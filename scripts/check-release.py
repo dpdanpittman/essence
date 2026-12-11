@@ -18,6 +18,21 @@ REQUIRED = {'package.json', 'LICENSE', 'README.md', 'adapters/omp/LICENSE-MIT',
             'templates/portrait.md', 'examples/settings-hooks.json'}
 
 
+def tree_snapshot(root):
+    entries = {}
+    for path in root.rglob('*'):
+        name = path.relative_to(root)
+        if path.is_symlink():
+            entries[name] = ('link', os.readlink(path))
+        elif path.is_dir():
+            entries[name] = ('directory',)
+        elif path.is_file():
+            entries[name] = ('file', hashlib.sha256(path.read_bytes()).digest())
+        else:
+            raise ValueError('unexpected entry in disposable home')
+    return entries
+
+
 def check(archive_path, tag):
     manifest = json.loads((ROOT / 'package.json').read_bytes())
     if (not re.fullmatch(r'v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', tag, re.ASCII)
@@ -69,6 +84,17 @@ def check(archive_path, tag):
         stamp = home / '.trailcam/essence/.package-version'
         if stamp.read_text().strip() != manifest['version'] or (home / '.claude').exists():
             raise ValueError('bundled installation did not initialize the expected store')
+        claude = home / '.claude'
+        claude.mkdir()
+        (claude / 'settings.json').write_text('{"release-test":"leave unchanged"}\n')
+        legacy = home / '.trailcam'
+        before = [tree_snapshot(root) for root in (legacy, claude)]
+        subprocess.run([sys.executable, '-I', '-S', ROOT / 'scripts/check-native-release.py',
+                        Path(temp) / 'package', manifest['version']], cwd=home,
+                       env={'HOME': str(home), 'PATH': os.defpath}, check=True)
+        if not all(root.is_dir() and not root.is_symlink() and tree_snapshot(root) == saved
+                   for root, saved in zip((legacy, claude), before)):
+            raise ValueError('native operations changed legacy Trailcam or Claude state')
 
 
 if __name__ == '__main__':
