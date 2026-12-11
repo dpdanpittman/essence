@@ -13,7 +13,7 @@
           "packageVersion": "3.8.0",
           "protocol": { "major": 1, "minor": 0 },
           "storeFormats": { "read": [0, 1], "write": [1] },
-          "capabilities": { "store": 1 }
+          "capabilities": { "store": 1, "sketch": 1, "check": 1 }
         }
       }
     },
