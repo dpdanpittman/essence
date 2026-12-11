@@ -25,7 +25,7 @@ class NativeStore(unittest.TestCase):
         self.entry = REPO / WIRE['entry']
 
     def raw(self, data):
-        p = subprocess.run([sys.executable, '-I', str(self.entry)], input=data,
+        p = subprocess.run([sys.executable, '-I', '-S', str(self.entry)], input=data,
                            cwd=self.home, env={'HOME': str(self.home), 'PYTHONPATH': str(self.home)},
                            capture_output=True, timeout=5)
         self.assertEqual((0, b''), (p.returncode, p.stderr))
@@ -82,6 +82,7 @@ class NativeStore(unittest.TestCase):
                 if request['op'] == 'store.migrate':
                     migration = actual['result']['migrationId']
                     self.assertTrue(migration)
+                    self.assertIsInstance(migration, str)
                     expected['result']['migrationId'] = migration
                 self.assertEqual(actual, expected)
 
@@ -127,7 +128,11 @@ class NativeStore(unittest.TestCase):
 
     def test_private_neutral_create_and_no_overwrite(self):
         self.assertEqual(self.call('store.create', scope='personal')['result']['kind'], 'native')
-        self.assertEqual((self.root / 'portrait.md').read_bytes(), (REPO / 'templates/portrait.md').read_bytes())
+        seed = (self.root / 'portrait.md').read_text()
+        headings = [line for line in seed.splitlines() if line.startswith('### ')]
+        self.assertEqual(len(headings), 11)
+        self.assertEqual(headings[0], '### 1. IDENTITY')
+        self.assertNotIn('~/.claude', seed)
         self.assertEqual(json.loads((self.root / META).read_text())['scope'], 'personal')
         for p in (self.root, *self.root.rglob('*')):
             self.assertFalse(p.is_symlink())
@@ -181,7 +186,7 @@ class NativeStore(unittest.TestCase):
         marker = self.root / META
         record = marker.read_bytes()
         digest = json.loads(record)['migration']['documentsHash']
-        stage = self.root / f'.essence-migrate-{token}-{digest}.part'
+        stage = self.root / '.essence-migration' / f'apply-{token}-{digest}'
         marker.rename(stage)
         stage.write_bytes(record[:prefix])
         return stage, token
@@ -233,6 +238,60 @@ class NativeStore(unittest.TestCase):
         redirected.symlink_to(self.root)
         self.assertEqual(self.call('store.create', path=str(redirected / 'child'), scope='work')['error']['code'], 'unsafe_store')
         self.assertFalse((self.root / 'child').exists())
+
+    def test_mode_change_blocks_undo(self):
+        self.legacy()
+        token = self.migrate()
+        p = self.root / 'portrait.md'
+        p.chmod(p.stat().st_mode ^ 0o100)
+        self.assertEqual(self.call('store.undoMigration', migrationId=token)['error']['code'], 'conflict')
+        self.assertTrue((self.root / META).is_file())
+
+    def test_interrupted_undo_only_consumes_its_own_marker(self):
+        self.legacy()
+        token = self.migrate()
+        marker = self.root / META
+        original = marker.read_bytes()
+        digest = json.loads(original)['migration']['documentsHash']
+        stage = self.root / '.essence-migration' / f'undo-{token}-{digest}'
+        marker.rename(stage)
+        self.assertEqual(self.call('store.inspect')['error']['code'], 'conflict')
+        marker.write_bytes(b'{"format":22}')
+        self.assertEqual(self.call('store.undoMigration', migrationId=token)['error']['code'], 'unsupported_format')
+        self.assertEqual(stage.read_bytes(), original)
+        self.assertEqual(marker.read_bytes(), b'{"format":22}')
+        marker.unlink()
+        self.assertEqual(self.call('store.undoMigration', migrationId=token)['result']['kind'], 'legacy')
+
+    def test_refuses_malformed_format_one_without_rewriting(self):
+        self.legacy()
+        m = self.root / META
+        data = json.dumps({'format': 1, 'storeId': 'a' * 32, 'migration': None})
+        m.write_text(data)
+        self.assertEqual(self.call('store.inspect')['error']['code'], 'unsafe_store')
+        self.assertEqual(self.call('store.migrate', fromFormat=0)['error']['code'], 'unsafe_store')
+        self.assertEqual(m.read_text(), data)
+
+    def test_rejects_redirectable_ancestor(self):
+        self.legacy()
+        self.home.chmod(0o777)
+        try:
+            self.assertEqual(self.call('store.inspect')['error']['code'], 'unsafe_store')
+        finally:
+            self.home.chmod(0o700)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'Darwin extended ACLs')
+    def test_refuses_extended_access_grant_before_create(self):
+        parent = self.home / 'profile'
+        parent.mkdir(mode=0o700)
+        rule = 'group:everyone allow list,add_file,directory_inherit,file_inherit'
+        subprocess.run(['/bin/chmod', '+a', rule, str(parent)], check=True)
+        try:
+            self.assertEqual(self.call('store.create', path=str(parent / 'new'), scope='work')['error']['code'],
+                             'unsafe_store')
+            self.assertFalse((parent / 'new').exists())
+        finally:
+            subprocess.run(['/bin/chmod', '-N', str(parent)], check=True)
 
     def test_shared_lock_excludes_migration_without_sidecars(self):
         self.legacy()
