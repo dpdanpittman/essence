@@ -28,6 +28,12 @@
 # Gone since v3: observations.jsonl and the two hooks that wrote it.
 # =============================================================================
 set -euo pipefail
+# This implementation is for Claude Code only. Never reinterpret a saved
+# runner (including an explicitly empty one) as consent to use Claude.
+if [[ "${ESSENCE_SYNTH_RUNNER-claude}" != claude ]]; then
+  echo 'Essence: unsupported synthesis runner; no synthesis sent.' >&2
+  exit 4
+fi
 
 REAL_DIR="${ESSENCE_DIR:-$HOME/.claude/essence}"
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
