@@ -57,10 +57,15 @@ def check(package, version):
         change = fixture['modelOutput']
         change['edits'][0]['baseHash'] = json.loads(prepared['prompt'])['targets'][0]['baseHash']
         proposal = call('proposal.record', **args, snapshotId=prepared['snapshotId'], output=json.dumps(change))
+        review = call('proposal.review', proposalId=proposal['proposalId'])
+        require(review['status'] == 'pending' and review['changes'][0]['after'] == '- ' + change['edits'][0]['append'],
+                'recorded proposal is not the reviewable change')
         original = call('browse.read', id='portrait')['baseHash']
         call('proposal.approve', proposalId=proposal['proposalId'])
         require(change['edits'][0]['append'] in call('browse.read', id='portrait')['text'], 'approval was not applied')
         transaction = call('history.list', profileId=args['source']['profileId'])['items'][0]
+        preview = call('history.previewUndo', transactionId=transaction['transactionId'])
+        require(preview['changes'][0]['before'] == review['changes'][0]['after'], 'undo preview does not match the edit')
         call('history.undo', transactionId=transaction['transactionId'])
         require(call('browse.read', id='portrait')['baseHash'] == original, 'undo did not restore portrait')
 
