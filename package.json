@@ -28,6 +28,7 @@
     "scripts/install-bundled.py",
     "scripts/essence-protocol.py",
     "scripts/essence_store.py",
+    "scripts/essence_platform.py",
     "scripts/essence_proposal.py",
     "scripts/essence_proposal_schema.py",
     "scripts/essence_changes.py",
