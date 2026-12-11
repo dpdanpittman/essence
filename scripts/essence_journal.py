@@ -131,7 +131,8 @@ def read_event(db, name, identity, optional=False):
                 event['kind'] not in ('record', 'approve', 'reject', 'undo', 'edit') or
                 not isinstance(event['files'], dict) or event['files'].keys() not in (set(), FILES.keys())):
             unsafe()
-        if (not re.fullmatch('[0-9a-f]{32}', event['proposalId']) or
+        if ((event['kind'] != 'edit' and not re.fullmatch('[0-9a-f]{32}', event['proposalId'])) or
+                (event['kind'] == 'edit' and ('proposalId' in event or event['files'].keys() != FILES.keys())) or
                 event['kind'] != 'record' and not re.fullmatch('[0-9a-f]{32}', event['transactionId']) or
                 event['images'].keys() != event['files'].keys()):
             unsafe()

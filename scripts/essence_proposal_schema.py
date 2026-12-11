@@ -143,7 +143,9 @@ def section_heads(text):
                     comment = not comment
                     pos = end + len(marker)
         offset += len(line)
-    if comment or fence:
+    if (comment or fence or '\x00' in text or len(heads) != len(TITLES) or
+            any(h[1] != str(i) or h[2].rstrip() != title
+                for i, (h, title) in enumerate(zip(heads, TITLES), 1))):
         raise InvalidPortrait()
     return heads
 
@@ -155,9 +157,7 @@ class Snapshot:
         except UnicodeError:
             raise InvalidPortrait() from None
         self.heads = section_heads(self.text)
-        if (len(raw) > MAX_PORTRAIT or '\x00' in self.text or
-                [(h[1], h[2].rstrip()) for h in self.heads] !=
-                [(str(i), title) for i, title in enumerate(TITLES, 1)]):
+        if len(raw) > MAX_PORTRAIT:
             raise InvalidPortrait()
         self.base = digest(raw)
         self.targets = targets

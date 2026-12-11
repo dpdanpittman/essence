@@ -98,15 +98,35 @@ def ids(root, kind):
         return []
 
 
+def portrait_section(portrait, index):
+    from essence_proposal_schema import InvalidPortrait, section_heads
+    try:
+        heads = section_heads(portrait)
+    except InvalidPortrait:
+        return ''
+    return portrait[heads[index].start():heads[index + 1].start() if index + 1 < len(heads) else None]
+
+
 # Old portraits place the landscape index in section 11. Never interpret a link as a path.
-INDEX_LINE = re.compile(r'(?i)landscapes/([a-z0-9_-]+)\.md[^\n]*?\bTriggers:\s*(.*?)(?:\.\s+Last updated:|\.?$)')
+INDEX_LINE = re.compile(r'^[ \t]{0,3}-[ \t]+\*\*[^*\n]+\*\*[ \t]+\((?:~/\.claude/essence/)?landscapes/([a-z0-9_-]+)\.md\)\.[ \t]+Triggers:[ \t]*(.*?)(?:\.[ \t]+Last updated:.*|\.?)$', re.I)
 TRIGGER_LINE = re.compile(r'^Triggers:[ \t]*(.*)$', re.M)
 
 
 def old_index(portrait):
-    section = portrait.partition('### 11.')[2]
-    return {m[1]: [w.strip() for w in m[2].split(',') if w.strip()][:24] for line in section.splitlines()
-            if not line.lstrip().startswith('<!--') and (m := INDEX_LINE.search(line))}
+    section = re.sub(r'<!--.*?-->', '', portrait_section(portrait, 10), flags=re.S)
+    result = {}
+    fence = ''
+    for line in section.splitlines():
+        if fence:
+            if re.fullmatch(r' {0,3}' + fence[0] + '{' + str(len(fence)) + r',}[ \t]*', line):
+                fence = ''
+            continue
+        marker = re.match(r'^ {0,3}(`{3,}|~{3,})', line)
+        if marker:
+            fence = marker[1]
+        elif match := INDEX_LINE.fullmatch(line):
+            result[match[1]] = [w.strip() for w in match[2].split(',') if w.strip()][:24]
+    return result
 
 
 def landscape_terms(header, slug, fallback):
@@ -132,7 +152,11 @@ def info(root, identifier, fallback):
         store.private_file(fd, LIMIT[kind])
         if kind == 'month':
             return item
-        header = os.read(fd, 8192).decode('utf-8', 'ignore')
+        if kind == 'landscape':
+            with os.fdopen(fd, 'rb', closefd=False) as source:
+                header = decoded(source.read(LIMIT[kind] + 1))
+        else:
+            header = os.read(fd, 8192).decode('utf-8', 'ignore')
     if heading := re.search(r'^#{1,2} (.+)$', header, re.M):
         item['title'] = heading[1].strip()[:160]
     if kind == 'landscape':
@@ -144,7 +168,7 @@ def browse_list(a):
     kind = a.get('kind')
     if kind is not None and (not isinstance(kind, str) or kind not in FOLDERS):
         invalid()
-    start = integer(a.get('cursor', 0), 0, store.LIMIT_FILES)
+    start = integer(a.get('cursor', 0), 0, len(FOLDERS) * store.LIMIT_FILES)
     with reading(a['path']) as root:
         all_ids = [item for k in ([kind] if kind else FOLDERS) for item in ids(root, k)]
         page = all_ids[start:start + 32]
@@ -153,7 +177,7 @@ def browse_list(a):
                 'nextCursor': start + len(page) if start + len(page) < len(all_ids) else None}
 
 
-REFERENCE = re.compile(r'(?<![\w./-])(?:~/\.claude/essence/)?(strokes|brushes)/([A-Za-z0-9][A-Za-z0-9_-]{0,119})\.md(?![\w./-])')
+REFERENCE = re.compile(r'(?:^|[\s(])(?:~/\.claude/essence/)?(strokes|brushes)/([A-Za-z0-9][A-Za-z0-9_-]{0,119})\.md(?=$|[\s)])', re.M)
 
 
 def linked(root, data):
@@ -310,18 +334,23 @@ def browse_edit(a):
         # The journal owns the two-file transition (Markdown and legacy digest).
         import essence_changes as changes
         import essence_journal as journal
-        content = text(a['text'], 160000)
-        if re.findall(r'^### (\d+)\. ', content, re.M) != [str(i) for i in range(1, 12)]:
-            raise store.StoreError('invalid_request', 'Keep the eleven numbered portrait sections in order.')
+        from essence_proposal_schema import InvalidPortrait, MAX_PORTRAIT, section_heads
+        content = text(a['text'], MAX_PORTRAIT)
+        try:
+            section_heads(content)
+        except InvalidPortrait:
+            raise store.StoreError('invalid_request', 'Keep the eleven visible portrait section headings in order.')
         after = content.encode()
         checksum = hashed(after)
         with changes.transaction(a, create=True) as (root, db, identity, _):
-            before = journal.current(root, 'portrait')
+            before, portrait_id = journal.image(root, *journal.FILES['portrait'])
             if hashed(before) != a['baseHash']:
                 store.conflict('This portrait changed. Open it again before editing.')
+            stamp, stamp_id = journal.image(root, *journal.FILES['digest'])
             event = {'kind': 'edit', 'transactionId': changes.opaque()}
             journal.commit(root, db, identity, journal.event_names(db), event, {
-                'portrait': (before, after), 'digest': (journal.current(root, 'digest'), (checksum + '  portrait.md\n').encode())})
+                'portrait': (before, after), 'digest': (stamp, (checksum + '  portrait.md\n').encode())},
+                {'portrait': portrait_id, 'digest': stamp_id})
         return {'id': identifier, 'baseHash': checksum}
     with store.open_store(a['path'], exclusive=True) as root:
         store.require_native(root)
@@ -346,15 +375,25 @@ def context_select(a):
     budget = integer(a.get('budgetBytes', 16384), 1, 65536)
     query = text(a.get('query', ''), 64000, empty=True).casefold()
     with reading(a['path']) as root:
-        portrait = read_bytes(root, 'portrait')
+        snapshots, selected = {}, []
         if event == 'input':
-            fallback = old_index(decoded(portrait))
-            selected = []
-            if query:
-                for i in ids(root, 'landscape'):
-                    if any(w.casefold() in query for w in info(root, i, fallback)['triggers'] if w):
-                        selected.append(i)
+            if not query:
+                return {'items': [], 'omittedIds': []}
+            fallback = old_index(decoded(read_bytes(root, 'portrait')))
+            for i in ids(root, 'landscape'):
+                # Use exactly the bytes whose trigger matched, even for a legacy
+                # harness that does not participate in our directory lock.
+                data = read_bytes(root, i)
+                triggers = landscape_terms(decoded(data), i.partition(':')[2], fallback)
+                if any(w.casefold() in query for w in triggers if w):
+                    if len(selected) < 16:
+                        snapshots[i] = data
+                    selected.append(i)
+                    if len(selected) == 80:
+                        break
         else:
+            portrait = read_bytes(root, 'portrait')
+            snapshots['portrait'] = portrait_section(decoded(portrait), 0).encode()
             selected = ['portrait'] + ([action] if action else [])
         items, omitted = [], []
         for n, i in enumerate(selected[:16]):
@@ -362,19 +401,14 @@ def context_select(a):
                 omitted.append(i)
                 continue
             try:
-                whole_size = len(portrait) if i == 'portrait' else None
-                data = portrait if i == 'portrait' else read_bytes(root, i)
-                if i == 'portrait':
-                    # Stored portraits are portable; only the identity section is
-                    # a lifecycle disclosure. An unrecognized shape discloses none.
-                    match = re.search(rb'^### 1\. [^\n]*(?:\n(?!### \d+\. )[^\n]*)*', data, re.M)
-                    data = match[0] if match else b''
+                data = snapshots[i] if i in snapshots else read_bytes(root, i)
+                whole_size = len(portrait) if i == 'portrait' else len(data)
             except FileNotFoundError:
                 omitted.append(i)
                 continue
             share = max(1, budget // (min(len(selected), 16) - n))
             end = page_end(data, share)
-            items.append({'id': i, 'text': decoded(data[:end]), 'omitted': end < (whole_size or len(data))})
+            items.append({'id': i, 'text': decoded(data[:end]), 'omitted': end < whole_size})
             budget -= end
         return {'items': items, 'omittedIds': omitted + selected[16:80]}
 

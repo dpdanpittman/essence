@@ -81,11 +81,47 @@ class NativeContent(unittest.TestCase):
     def test_landscape_returns_only_existing_local_links_and_current_triggers(self):
         row = self.landscape('orchard', 'pear')
         self.ok('browse.create', kind='brush', slug='account', title='Account')
-        doc = '# Orchard\nTriggers: pear\n(brushes/account.md) (strokes/missing.md) (../brushes/bad.md)\n'
+        self.ok('browse.create', kind='brush', slug='remote', title='Remote')
+        doc = ('# Orchard\nTriggers: pear\n(brushes/account.md) (strokes/missing.md) '
+               '(../brushes/bad.md) https://example.test/?path=brushes/remote.md\n')
         self.ok('browse.edit', id=row['id'], baseHash=row['baseHash'], text=doc)
         page = self.ok('browse.read', id=row['id'])
         self.assertEqual(page['links'], ['brush:account'])
         self.assertEqual(page['triggers'], ['pear'])
+
+    def test_malformed_or_commented_portrait_never_expands_context(self):
+        root = self.store / 'portrait.md'
+        valid = root.read_text()
+        root.write_text(valid.replace('### 2. COMMUNICATION', '###2. COMMUNICATION\nMust stay private'))
+        self.assertEqual(self.ok('context.select', event='resume')['items'][0]['text'], '')
+        self.landscape('secret', 'other')
+        (self.store / 'landscapes/secret.md').write_text('# Secret\n')
+        example = '- **secret** (landscapes/secret.md). Triggers: dangerous.'
+        root.write_text(valid.replace('### 1. IDENTITY', '### 1. IDENTITY\nMention ### 11.\n' + example)
+                        + '\n<!--\n' + example + '\n-->\n```\n' + example + '\n```\n')
+        self.assertEqual(self.ok('context.select', event='input', query='dangerous')['items'], [])
+
+    def test_full_trigger_line_governs_disclosure(self):
+        row = self.landscape('pear', 'apple')
+        with (self.store / 'portrait.md').open('a') as f:
+            f.write('\n- **pear** (landscapes/pear.md). Triggers: apple.\n')
+        document = (self.store / 'landscapes/pear.md')
+        document.write_text('x' * (8192 - 15) + '\nTriggers: blueberry\nPrivate text')
+        for query in ('apple', 'blueb'):
+            self.assertEqual(self.ok('context.select', event='input', query=query)['items'], [])
+        self.assertEqual(self.ok('context.select', event='input', query='blueberry')['items'][0]['id'], row['id'])
+
+    def test_portrait_save_refuses_unsupported_shape_and_readonly_digest_before_mutating(self):
+        page = self.ok('browse.read', id='portrait')
+        bad = self.request('browse.edit', id='portrait', baseHash=page['baseHash'],
+                           text=page['text'].replace('### 1. IDENTITY', '### 1. PRIVATE'))
+        self.assertEqual(bad['error']['code'], 'invalid_request')
+        stamp = self.store / 'portrait.md.sha256'
+        stamp.write_text(page['baseHash'] + '  portrait.md\n')
+        stamp.chmod(0o400)
+        refused = self.request('browse.edit', id='portrait', baseHash=page['baseHash'], text=page['text'] + '\n')
+        self.assertFalse(refused['ok'])
+        self.assertEqual(self.ok('browse.read', id='portrait')['baseHash'], page['baseHash'])
 
     def test_read_and_edit_never_follow_a_store_document_symlink(self):
         target = self.home / 'not-a-landscape'
