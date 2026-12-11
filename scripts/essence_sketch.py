@@ -34,17 +34,23 @@ def _current(book, path):
     return leaf
 
 
-def _publish(book, dest, make_temp):
+def _publish(book, dest, make_temp, *, replace=False):
     temp = '.sketch-' + uuid.uuid4().hex
     try:
         make_temp(temp)
-        os.replace(temp, dest, src_dir_fd=book, dst_dir_fd=book)
-        os.fsync(book)
+        if replace:
+            os.replace(temp, dest, src_dir_fd=book, dst_dir_fd=book)
+        else:
+            try:
+                os.link(temp, dest, src_dir_fd=book, dst_dir_fd=book, follow_symlinks=False)
+            except FileExistsError:
+                store.conflict('Another writer created this month. No notes were replaced.')
     finally:
         try:
             os.unlink(temp, dir_fd=book)
         except FileNotFoundError:
             pass
+    os.fsync(book)
 
 
 def _append(book, path, meta, text, now, fmt):
@@ -58,8 +64,8 @@ def _append(book, path, meta, text, now, fmt):
         dest = latest + '.md'  # includes early rotations: YYYY-MM-DD.md
     else:
         dest = month + '.md'
-        source = current or (latest + '.md' if latest else None)
-        if source:
+        if latest:
+            source = latest + '.md'
             try:
                 lines = store.read_at(book, source, MONTH_LIMIT).decode('utf-8').splitlines()
             except UnicodeDecodeError:
@@ -74,13 +80,16 @@ def _append(book, path, meta, text, now, fmt):
         _publish(book, dest, lambda tmp: store.new_file(book, tmp, content))
 
     with store.fd_at(book, dest, os.O_RDWR | os.O_APPEND) as fd:
-        size = store.private_file(fd, MONTH_LIMIT).st_size
+        info = store.private_file(fd, MONTH_LIMIT)
+        if info.st_mode & 0o077:
+            raise store.StoreError('unsafe_store', 'Restrict the selected month to its owner before appending.')
+        size = info.st_size
         if size and os.pread(fd, 1, size - 1) != b'\n':
             entry = b'\n' + entry
         if size + len(entry) > MONTH_LIMIT:
             raise store.StoreError('conflict', 'Rotate this full month before appending another note.')
         if current and current != dest:
-            _publish(book, 'current.md', lambda tmp: os.symlink(dest, tmp, dir_fd=book))
+            _publish(book, 'current.md', lambda tmp: os.symlink(dest, tmp, dir_fd=book), replace=True)
         store.write_bytes(fd, entry)
     return {'id': 'month:' + dest[:-3]}
 
@@ -107,4 +116,9 @@ def append(args):
             pass
         with store.fd_at(root, 'sketchbook', os.O_RDONLY | os.O_DIRECTORY) as book:
             store.check_owned(os.fstat(book))
-            return _append(book, path, meta, text, now, fmt)
+            # Legacy note and rotation take this lock. Native operations always
+            # acquire the canonical store lock first, then the sketchbook lock.
+            with store.fd_at(book, '.lock', os.O_RDWR | os.O_CREAT) as lockfd:
+                store.private_file(lockfd, store.LIMIT_BYTES)
+                with store.lock(lockfd, True):
+                    return _append(book, path, meta, text, now, fmt)

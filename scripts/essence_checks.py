@@ -65,6 +65,12 @@ def _settings(root):
             continue
         if not all(_text(rule.get(k, ''), 2048) for k in ('break', 'fine_if_person_said', 'reason')):
             continue
+        try:
+            re.compile(rule['break'], re.I)
+            if rule.get('fine_if_person_said'):
+                re.compile(rule['fine_if_person_said'], re.I)
+        except (re.error, RecursionError, OverflowError):
+            continue
         key = rule['id']
         if key in rules:
             store.unsafe()
@@ -138,12 +144,14 @@ def evaluate(args):
     if (not isinstance(ids, list) or len(ids) > RULE_LIMIT or not all(_id(k) for k in ids)
             or not _text(reply, 65536) or not _text(user, 65536)):
         _invalid()
+    if not ids:
+        store.parts(args['path'])
+        return {'fired': None}  # master off: no rule or store reads
     with store.open_store(args['path']) as root:
         rules, _, _ = _read(root, args['path'])
     selected = set(ids)
-    if not selected:
-        return {'fired': None}  # host master off; evaluation never updates a count or transcript
-    judge = runpy.run_path(str(HOOK))['judge']
+    hook = runpy.run_path(str(HOOK))
+    said = hook['spoken'](reply)
     # One isolated protocol invocation runs on the main thread on Linux/macOS.
     # Keep legacy regex and quote semantics; one slow pattern cannot hold the turn.
     deadline = time.monotonic() + 0.4
@@ -157,7 +165,7 @@ def evaluate(args):
                 break
             try:
                 signal.setitimer(signal.ITIMER_REAL, min(remaining, 0.05))
-                matched, hit = judge(reply, user, [rule])
+                matched, hit = hook['judge_spoken'](said, user, [rule])
             except (_Expired, re.error, RecursionError, OverflowError):
                 continue
             finally:

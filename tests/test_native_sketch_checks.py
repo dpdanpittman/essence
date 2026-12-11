@@ -65,6 +65,44 @@ class SketchChecks(unittest.TestCase):
         self.assertIn('Repair tray', link.read_text())
         self.assertEqual(before, early.read_bytes())
 
+    def test_stale_pointer_carries_the_newest_month(self):
+        self.note(2026, 1, 20, 'Original page.')
+        (self.book / 'current.md').symlink_to('2026-01.md')
+        feb = self.book / '2026-02.md'
+        feb.write_text('## OPEN LIST\n- Pick a planting date.\n')
+        feb.chmod(0o600)
+        self.note(2026, 3, 1, 'New season.')
+        self.assertIn('Pick a planting date.', (self.book / 'current.md').read_text())
+
+    def test_existing_month_requires_owner_only_permissions(self):
+        self.note(2026, 1, 10, 'Original.')
+        month = self.book / '2026-01.md'
+        month.chmod(0o644)
+        before = month.read_bytes()
+        with self.assertRaises(store.StoreError) as err:
+            self.note(2026, 1, 11, 'A private follow-up.')
+        self.assertEqual('unsafe_store', err.exception.code)
+        self.assertEqual(before, month.read_bytes())
+
+    def test_busy_legacy_lock_does_not_create_next_month(self):
+        self.note(2026, 1, 31, 'January.')
+        with (self.book / '.lock').open('rb') as legacy, store.lock(legacy.fileno(), True):
+            with self.assertRaises(store.StoreError) as err:
+                self.note(2026, 2, 1, 'February.')
+        self.assertEqual('conflict', err.exception.code)
+        self.assertFalse((self.book / '2026-02.md').exists())
+
+    def test_month_published_by_a_competing_writer_is_never_replaced(self):
+        month = self.book / '2026-02.md'
+        publish = sketch._publish
+        def other_writer(*args, **kwargs):
+            month.write_text('Already recorded.\n')
+            return publish(*args, **kwargs)
+        with patch.object(sketch, '_publish', other_writer), self.assertRaises(store.StoreError) as err:
+            self.note(2026, 2, 1, 'Another append.')
+        self.assertEqual('conflict', err.exception.code)
+        self.assertEqual('Already recorded.\n', month.read_text())
+
     def test_fresh_month_needs_no_link_and_clock_rollback_does_not_edit_history(self):
         self.note(2026, 2, 1, 'First sketch.')
         with self.assertRaises(store.StoreError) as err:
@@ -118,6 +156,10 @@ class SketchChecks(unittest.TestCase):
         self.assertEqual({'id': 'answer', 'reason': "answer matched 'Answer'."},
                          self.evaluate(['invalid', 'slow', 'answer'], 'a' * 100 + '! Answer.'))
         listed = checks.list_rules(self.args)
+        self.assertNotIn('invalid', [r['id'] for r in listed['rules']])
+        self.assertEqual('answer', self.evaluate(['answer'], '\n' * 10000 + 'Answer.')['id'])
         checks.set_rule(dict(self.args, id='answer', enabled=False, baseHash=listed['baseHash']))
         self.assertIsNone(self.evaluate(['answer'], 'Answer.'))
         self.assertEqual(data, config.read_text())
+        config.write_text('invalid JSON')
+        self.assertIsNone(self.evaluate([]))
