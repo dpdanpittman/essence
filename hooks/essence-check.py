@@ -52,8 +52,8 @@ def load_rules(path=None):
 STRIP = [
     re.compile(r"```.*?```", re.S),                       # code blocks
     re.compile(r"`[^`\n]*`"),                             # inline code
-    re.compile(r"^\s*\|.*$", re.M),                       # table rows
-    re.compile(r"^\s*>.*$", re.M),                        # quoted lines
+    re.compile(r"^[^\S\n]*\|.*$", re.M),                  # table rows
+    re.compile(r"^[^\S\n]*>.*$", re.M),                   # quoted lines
     re.compile(r"\"[^\"\n]{0,300}\"|“[^”\n]{0,300}”|'[^'\n]{2,300}'(?!\w)"),   # quoted text
     re.compile(r"\*[^*\n]{0,300}\*"),                     # italics (the portrait's way to quote the person)
 ]
@@ -97,7 +97,11 @@ def last_person_message(path, tail=600_000):
 
 def judge(reply, person_said, rules):
     """Pure. Returns (rule, the words that broke it) or (None, None)."""
-    said = spoken(reply or "")
+    return judge_spoken(spoken(reply or ""), person_said, rules)
+
+
+def judge_spoken(said, person_said, rules):
+    """Match a reply whose quoted material has already been removed."""
     for r in rules:
         m = re.search(r["break"], said, re.I)
         if not m:
