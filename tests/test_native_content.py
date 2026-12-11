@@ -1,0 +1,86 @@
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class NativeContent(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.store = self.home / 'store'
+        self.ok('store.create', scope='work')
+
+    def request(self, op, **args):
+        args['path'] = str(self.store)
+        p = subprocess.run([sys.executable, '-I', ROOT / 'scripts/essence-protocol.py'],
+                           cwd=self.home, env={'HOME': str(self.home)}, text=True, capture_output=True,
+                           input=json.dumps({'v': 1, 'id': 'content', 'op': op, 'args': args}), timeout=5)
+        self.assertEqual((p.returncode, p.stderr), (0, ''))
+        return json.loads(p.stdout)
+
+    def ok(self, op, **args):
+        r = self.request(op, **args)
+        self.assertTrue(r['ok'], r)
+        return r['result']
+
+    def landscape(self, slug, trigger):
+        return self.ok('browse.create', kind='landscape', slug=slug, title=slug.title(), triggers=[trigger])
+
+    def test_only_relevant_landscapes_reach_context_and_triggers_can_change(self):
+        one = self.landscape('orchard', 'apple')
+        self.landscape('plumbing', 'pipe')
+        def select(query):
+            return self.ok('context.select', event='input', query=query)['items']
+        self.assertEqual([x['id'] for x in select('An APPLE')], [one['id']])
+        self.ok('browse.triggers', id=one['id'], baseHash=one['baseHash'], triggers=['pear'])
+        self.assertEqual(select('An apple'), [])
+        self.assertIn('Triggers: pear', select('A pear')[0]['text'])
+        r = self.ok('context.select', event='compact', budgetBytes=32, actionLandscape=one['id'])
+        self.assertEqual([x['id'] for x in r['items']], ['portrait', one['id']])
+        self.assertTrue(all(x['omitted'] for x in r['items']))
+        self.assertLessEqual(sum(len(x['text'].encode()) for x in r['items']), 32)
+
+    def test_stale_manual_edit_preserves_newer_text(self):
+        row = self.landscape('orchard', 'pear')
+        page = self.ok('browse.read', id=row['id'])
+        self.ok('browse.edit', id=row['id'], baseHash=page['baseHash'], text='# Orchard\nLatest\n')
+        old = self.request('browse.edit', id=row['id'], baseHash=page['baseHash'], text='# Orchard\nStale\n')
+        self.assertEqual(old['error']['code'], 'conflict')
+        self.assertEqual(self.ok('browse.read', id=row['id'])['text'], '# Orchard\nLatest\n')
+
+    def test_month_pages_preserve_split_multibyte_character(self):
+        saved = 'z' * (16384 - 2) + '𐐀 final note\n'
+        (self.store / 'sketchbook/2026-12.md').write_text(saved)
+        first = self.ok('browse.read', id='month:2026-12')
+        last = self.ok('browse.read', id='month:2026-12', cursor=first['nextCursor'])
+        self.assertEqual(saved, first['text'] + last['text'])
+        self.assertIsNone(last['nextCursor'])
+        self.assertEqual(first['baseHash'], hashlib.sha256(saved.encode()).hexdigest())
+        self.assertEqual(self.ok('browse.list', kind='month')['items'][0]['id'], 'month:2026-12')
+
+    def test_read_and_edit_never_follow_a_store_document_symlink(self):
+        target = self.home / 'not-a-landscape'
+        target.write_text('Private data outside this store')
+        (self.store / 'landscapes/link.md').symlink_to(target)
+        r = self.request('browse.read', id='landscape:link')
+        self.assertEqual(r['error']['code'], 'unsafe_store')
+        self.assertNotIn('Private data', str(r))
+        self.assertEqual(self.request('browse.read', id='landscape:../../elsewhere')['error']['code'], 'invalid_request')
+
+    def test_manual_portrait_edit_commits_digest_and_does_not_fabricate_a_proposal(self):
+        page = self.ok('browse.read', id='portrait')
+        new = page['text'].replace('### 1. IDENTITY\n', '### 1. IDENTITY\n\nI am Juniper.\n')
+        row = self.ok('browse.edit', id='portrait', baseHash=page['baseHash'], text=new)
+        self.assertEqual((self.store / 'portrait.md.sha256').read_text(), row['baseHash'] + '  portrait.md\n')
+        self.assertIn('I am Juniper.', self.ok('context.select', event='resume')['items'][0]['text'])
+        self.assertEqual(self.ok('proposal.list', profileId='work')['items'], [])
+        stale = self.request('browse.edit', id='portrait', baseHash=page['baseHash'], text=page['text'])
+        self.assertEqual(stale['error']['code'], 'conflict')

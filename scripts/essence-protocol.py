@@ -15,9 +15,10 @@ import essence_proposal as proposal
 import essence_changes as changes
 import essence_checks as checks
 import essence_sketch as sketch
+import essence_content as content
 
 LIMIT = 1024 * 1024
-CAPABILITIES = {'store': 1, 'sketch': 1, 'check': 1, **proposal.CAPABILITIES, **changes.CAPABILITIES}
+CAPABILITIES = {'store': 1, 'sketch': 1, 'check': 1, **proposal.CAPABILITIES, **changes.CAPABILITIES, **content.CAPABILITIES}
 
 
 def describe(args):
@@ -46,6 +47,7 @@ OPERATIONS = {
     'store.undoMigration': store.undo,
     **proposal.OPERATIONS,
     **changes.OPERATIONS,
+    **content.OPERATIONS,
     'sketch.append': sketch.append,
     'check.list': checks.list_rules,
     'check.set': checks.set_rule,
@@ -56,6 +58,7 @@ FIELDS = {'describe': set(), 'store.inspect': {'path'}, 'store.create': {'path',
           'sketch.append': {'path', 'text'}, 'check.list': {'path'},
           'check.set': {'path', 'id', 'enabled', 'baseHash'},
           'check.evaluate': {'path', 'enabledIds', 'reply', 'userText'}}
+FIELDS.update(content.REQUIRED)
 
 
 def invalid():
@@ -92,8 +95,10 @@ def reply(raw):
             invalid()
         if op not in OPERATIONS:
             raise store.StoreError('unknown_operation', 'Use an operation advertised by this engine.')
-        if op in FIELDS and set(args) != FIELDS[op]:
-            invalid()
+        if op in FIELDS:
+            required = FIELDS[op]
+            if not required <= args.keys() <= required | content.OPTIONAL.get(op, set()):
+                invalid()
         result = OPERATIONS[op](args)
         return {'v': 1, 'id': rid, 'ok': True, 'result': result}
     except store.StoreError as exc:
