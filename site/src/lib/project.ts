@@ -107,11 +107,11 @@ function gitDate(): string {
 export const updated = env("ESSENCE_UPDATED") || gitDate() || releaseDate;
 
 export const license = {
-  spdx: "AGPL-3.0-or-later",
-  name: "GNU AGPL 3.0 or later",
+  spdx: "MIT",
+  name: "MIT",
   url: repoUrl
     ? `${repoUrl}/blob/main/LICENSE`
-    : "https://www.gnu.org/licenses/agpl-3.0.html",
+    : "https://opensource.org/license/mit",
 };
 
 /** The one line that installs it. */

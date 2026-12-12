@@ -524,4 +524,4 @@ The privacy page says only what the build knows to be true: no cookies, no reque
 
 ## License
 
-[GNU AGPLv3 or later](./LICENSE).
+[MIT](./LICENSE).
