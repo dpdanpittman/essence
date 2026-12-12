@@ -4,6 +4,21 @@ All notable changes to Essence are documented here. Format based on [Keep a Chan
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-11
+
+### Changed
+
+- Essence is MIT licensed, the whole repository and the npm package `@thesiclab/essence`. It was AGPL-3.0-or-later. The OMP adapter's own `LICENSE-MIT` is removed; `LICENSE` covers it.
+
+## [3.8.0] - 2026-12-11
+
+### Added
+
+- The native companion that Trailcam's built-in Essence runs on: a local engine a host talks to over Essence protocol v1 (`scripts/essence-protocol.py`, [the v1 fixtures](contracts/v1/)). It can create a store for a profile or bind an existing one, browse the portrait, landscapes and monthly sketches, select the bounded context that goes to chat, search sketches, switch rules on and off, and review, apply and undo learned changes. It runs with the system Python 3 and needs no Claude installation, no API key and no network. The Claude Code hooks and installer work as before.
+- The npm release check installs the packed engine in a blank home and exercises it without a provider before publishing.
+
+## [3.7.0] - 2026-12-10
+
 ### Added
 
 - Trailcam can install the separate `@thesiclab/essence` companion without replacing local edits or loading a second adapter. See the [bundled setup](docs/omp.md#trailcams-bundled-adapter).
@@ -35,7 +50,6 @@ All notable changes to Essence are documented here. Format based on [Keep a Chan
 
 ### Changed
 
-- Essence is MIT licensed, the whole repository and the npm package `@thesiclab/essence`. It was AGPL-3.0-or-later. The OMP adapter's own `LICENSE-MIT` is removed; `LICENSE` covers it.
 - Site: the footer links GitHub and `llms.txt`. The links to the author's other sites moved to `ESSENCE_FOOTER_LINKS`. The page has one small inline script, for the install copy button, which stays hidden without JavaScript. Pages are folders with a trailing slash (`/privacy/`).
 - The default landscape cap (`ESSENCE_LANDSCAPE_MAX`) is 60000 bytes, up from 30000. A landscape at its cap takes no more edits from the synthesis, so a busy area of work stopped learning. The landscape template, the synthesis prompt and the site say 60 KB.
 - Site: new design, "the studio notebook". Toned drawing paper, Alegreya and Alegreya Sans, and one pigment per kind of file that marks that kind in every diagram: ultramarine for the portrait, yellow ochre for the landscapes, vermilion for the strokes, lamp black for the brushes. The cabinet is drawn as a chest of four drawers, one pigment rule on each. The pull quote is a slip taped into the margin. Every painted edge is its own, drawn from a seed at build time. The text is unchanged.
