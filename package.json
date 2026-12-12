@@ -2,7 +2,7 @@
   "name": "@thesiclab/essence",
   "version": "3.8.0",
   "description": "Local Essence memory engine, portable templates and legacy harness installer",
-  "license": "AGPL-3.0-or-later",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/thesiclab/essence.git"
@@ -59,7 +59,6 @@
     "examples/studio-config-example.json",
     "examples/studio-journal-example.md",
     "adapters/omp/essence-hooks.ts",
-    "adapters/omp/LICENSE-MIT",
     "adapters/omp/README.md",
     "adapters/omp/hooks.example.json",
     "docs/omp.md",
